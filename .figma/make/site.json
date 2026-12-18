@@ -1,0 +1,10 @@
+{
+  "description": "A peer-to-peer book rental marketplace for readers to discover, rent, and lend books, connect with communities, and earn from sharing their shelves.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
