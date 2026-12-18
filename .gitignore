@@ -3,6 +3,9 @@ dist/
 build/
 .cache/
 .env*
+!.env.example
+.aws-sam/
+samconfig.toml
 .vite/
 vite.config.*.timestamp-*
 *.tsbuildinfo
