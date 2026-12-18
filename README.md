@@ -1,6 +1,6 @@
 # BookMate
 
-BookMate is a book rental marketplace with Amazon Cognito authentication and an API Gateway identity endpoint. Rentals, payments, messaging, and moderation use browser-local demo data.
+BookMate is a book rental marketplace with Amazon Cognito authentication and API Gateway health and identity endpoints. Rentals, payments, messaging, and moderation use browser-local demo data.
 
 ## Local verification
 
@@ -72,9 +72,11 @@ aws sso login --profile bookmate
 $region = aws configure get region --profile bookmate
 if (-not $region) { throw 'Set the approved workload region on the bookmate profile.' }
 aws sts get-caller-identity --profile bookmate --region $region
+aws bedrock list-foundation-models --profile bookmate --region $region
+aws bedrock list-inference-profiles --profile bookmate --region $region
 ```
 
-[IAM Identity Center CLI configuration](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sso.html)
+To inspect a specific model's regional, entitlement, and authorization status, use `aws bedrock get-foundation-model-availability --model-id <model-id> --profile bookmate --region $region`. Discovery does not invoke a model. [IAM Identity Center CLI configuration](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sso.html) · [Bedrock model access](https://docs.aws.amazon.com/bedrock/latest/userguide/model-access.html)
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
@@ -91,7 +93,8 @@ Confirm the target account and region. The deployment principal needs permission
 Run from the repository root after approval. Set `$origins` to the exact frontend origins for that environment. Review the change set before accepting it.
 
 ```powershell
-$region = 'ap-south-1'
+$region = aws configure get region --profile bookmate
+if (-not $region) { throw 'Set the approved workload region on the bookmate profile.' }
 $origins = 'http://localhost:8443,http://127.0.0.1:8443'
 aws sts get-caller-identity --profile bookmate --region $region
 if ($LASTEXITCODE) { throw 'AWS identity check failed.' }
@@ -107,13 +110,15 @@ Invoke-RestMethod -Uri $healthUrl
 aws cloudformation describe-stacks --stack-name bookmate-dev --profile bookmate --region $region --query "Stacks[0].Outputs" --output table
 ```
 
-Confirm the change set keeps the existing HTTP API and health Lambda. Cognito’s default email delivery is suitable for development and subject to service quotas. Use an authorized AWS operator to assign `Admin` to an already verified user. Public registration grants reader capabilities, including borrowing and lending. The optional `Reader` group is available for explicitly managed membership.
+Confirm the change set keeps the existing HTTP API and health Lambda and adds the Cognito resources. Cognito’s default email delivery is suitable for development and subject to service quotas. Use an authorized AWS operator to assign `Admin` to an already verified user. Public registration grants reader capabilities, including borrowing and lending. The optional `Reader` group is available for explicitly managed membership.
 
 ```powershell
-$pool = aws cloudformation describe-stacks --stack-name bookmate-dev --region ap-south-1 --profile bookmate --query "Stacks[0].Outputs[?OutputKey=='CognitoUserPoolId'].OutputValue | [0]" --output text
-aws cognito-idp admin-add-user-to-group --user-pool-id $pool --username '<verified-user-email>' --group-name Admin --region ap-south-1 --profile bookmate
+$pool = aws cloudformation describe-stacks --stack-name bookmate-dev --region $region --profile bookmate --query "Stacks[0].Outputs[?OutputKey=='CognitoUserPoolId'].OutputValue | [0]" --output text
+aws cognito-idp admin-add-user-to-group --user-pool-id $pool --username '<verified-user-email>' --group-name Admin --region $region --profile bookmate
 ```
 
 Sign out and back in after changing group membership to receive a new access token. The Cognito pool is retained and has deletion protection. [Cognito group administration](https://docs.aws.amazon.com/cli/latest/reference/cognito-idp/admin-add-user-to-group.html) · [Amplify session management](https://docs.amplify.aws/javascript/frontend/auth/manage-user-sessions/)
+
+```
 
 See [architecture](ARCHITECTURE.md), [API contracts](API_CONTRACTS.md), [database scope](DATABASE.md), and [verification status](IMPLEMENTATION_STATUS.md).

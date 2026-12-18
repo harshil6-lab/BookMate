@@ -17,7 +17,7 @@ The local implementation adds verified-email signup, recovery, sign-in, logout, 
 
 Live email delivery, Cognito sign-in, and the deployed API remain to be verified after deployment approval. The CloudFormation skill’s separate cfn-guard compliance layer was unavailable locally. Browser-local onboarding profiles and the marketplace demo services remain local. See the [README](README.md) for the four public configuration variables and deployment commands.
 
-## Phase 3.1 historical baseline
+## Phase 3.1
 
 The TypeScript `GET /health` Lambda and SAM infrastructure are implemented and verified locally. The repository started without the phase architecture, API, database, status, and task documents. The frontend domain suite now runs through the root `pnpm test` script with all existing assertions intact.
 
