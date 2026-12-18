@@ -137,7 +137,7 @@ function jump(id: string) {
 }
 
 function suggestionsFor(books: Book[], profile: ReaderProfile | null, actions: MarketActions, viewed: Book[]) {
-  const interests = new Map<Category, number>()
+  const interests = new Map<Book['category'], number>()
   profile?.categories.forEach(category => interests.set(category, 5))
   viewed.forEach(book => interests.set(book.category, (interests.get(book.category) ?? 0) + 2))
   books.filter(book => actions.saved.has(book.id)).forEach(book => interests.set(book.category, (interests.get(book.category) ?? 0) + 3))

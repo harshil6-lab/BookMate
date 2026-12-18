@@ -166,10 +166,10 @@ export default function Concierge({ context, history, onTurn, onClear, onPreview
     <header className="relative isolate overflow-hidden rounded-2xl bg-forest px-5 py-7 text-paper sm:px-8 sm:py-9 lg:px-10">
       <LibraryOrbits/>
       <div className="relative max-w-xl sm:max-w-[58%]">
-        <p className="flex flex-wrap items-center gap-2 text-sm font-semibold tracking-[.16em] text-[#f1d6a3] uppercase"><Sparkles size={17}/> The BookLoop reading room</p>
+        <p className="flex flex-wrap items-center gap-2 text-sm font-semibold tracking-[.16em] text-[#f1d6a3] uppercase"><Sparkles size={17}/> The BookMate reading room</p>
         <h1 className="mt-2 font-editorial text-4xl leading-tight font-semibold tracking-tight sm:text-5xl lg:text-6xl">AI Concierge</h1>
         <p className="mt-3 max-w-md text-sm leading-relaxed sm:text-base">Tell me what you’d like to read, what you can spend, and how long you need it. I’ll look for a copy you can actually borrow.</p>
-        <div className="mt-4 flex flex-wrap gap-2 text-sm"><span className="rounded-full bg-[#f3dfb7] px-3 py-1 font-semibold text-ink">Simulated AI</span><span className="rounded-full border border-paper/50 px-3 py-1">BookLoop inventory only</span></div>
+        <div className="mt-4 flex flex-wrap gap-2 text-sm"><span className="rounded-full bg-[#f3dfb7] px-3 py-1 font-semibold text-ink">Simulated AI</span><span className="rounded-full border border-paper/50 px-3 py-1">BookMate inventory only</span></div>
       </div>
     </header>
     <div className="mt-5 grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_17rem] xl:grid-cols-[minmax(0,1fr)_19rem]">
@@ -188,7 +188,7 @@ export default function Concierge({ context, history, onTurn, onClear, onPreview
           </> : <>
             <p className="ml-auto w-fit max-w-full rounded-xl rounded-tr-sm bg-forest px-4 py-3 text-sm text-white [overflow-wrap:anywhere]">{current.request.prompt}</p>
             {criteria && (criteria.days !== undefined || criteria.budget !== undefined || criteria.city) && <p className="mt-2 text-right text-sm text-muted">{[criteria.days !== undefined && `${criteria.days} days`, criteria.budget !== undefined && `${money(toPaise(criteria.budget))} ${criteria.perDay ? '/ day' : 'max rental charges'}`, criteria.city].filter(Boolean).join(' · ')}</p>}
-            <div className="mt-5 flex items-center gap-2 text-sm font-semibold text-forest"><Sparkles size={17}/> BookLoop Concierge <Badge>Simulated</Badge></div>
+            <div className="mt-5 flex items-center gap-2 text-sm font-semibold text-forest"><Sparkles size={17}/> BookMate Concierge <Badge>Simulated</Badge></div>
             {active ? <p aria-hidden="true" className="mt-2 min-h-12 text-sm leading-relaxed text-muted">{stream || 'Checking marketplace inventory…'}<span className="ml-1 inline-block size-1.5 rounded-full bg-forest motion-safe:animate-pulse"/></p> :
               current.failed ? <div className="mt-2 rounded-lg border border-rule bg-paper p-4"><p className={label}>The simulated service was interrupted.</p><p className="mt-1 text-sm text-muted">Your question is still here. Try the same request again.</p><Action className="mt-3" variant="secondary" onClick={() => void run(current.request, current.id)}><RotateCcw size={16}/> Retry response</Action></div> :
               result && <><p className="mt-2 text-sm leading-relaxed text-muted">{result.message}</p>

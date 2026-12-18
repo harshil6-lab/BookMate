@@ -9,8 +9,8 @@ import { ErrorState, IconButton } from './ui'
 export const authPaths = ['/signin', '/signup', '/forgot-password', '/reset-password', '/verify-email', '/onboarding'] as const
 export type AuthPath = typeof authPaths[number]
 const content: Record<AuthPath, { title: string; description: string; tag: string }> = {
-  '/signin': { title: 'Welcome back', description: 'Sign in to borrow, lend, and pick up where you left off.', tag: 'Your BookLoop account' },
-  '/signup': { title: 'Start your next chapter', description: 'Create one account to borrow books and lend from your own shelf.', tag: 'Join BookLoop' },
+  '/signin': { title: 'Welcome back', description: 'Sign in to borrow, lend, and pick up where you left off.', tag: 'Your BookMate account' },
+  '/signup': { title: 'Start your next chapter', description: 'Create one account to borrow books and lend from your own shelf.', tag: 'Join BookMate' },
   '/forgot-password': { title: 'Forgot your password?', description: 'Enter your account email to request a password reset code.', tag: 'Account recovery' },
   '/reset-password': { title: 'Choose a new password', description: 'Enter your six-digit recovery code and set a new password.', tag: 'Account recovery' },
   '/verify-email': { title: 'Verify your email', description: 'Enter the six-digit code to finish setting up your account.', tag: 'Account verification' },
@@ -29,7 +29,7 @@ function AuthFrame({ path, children }: { path: AuthPath; children: ReactNode }) 
   return <div className={`${pageWidth} py-7 sm:py-11`}>
     <div className="grid overflow-hidden rounded-xl border border-rule bg-white/70 lg:grid-cols-[1fr_.82fr]">
       <div className="w-full min-w-0 max-w-xl justify-self-center px-5 py-7 sm:px-9 sm:py-9 lg:py-12">
-        <ActionLink href={routeHref('/')} className="mb-3"><ArrowLeft size={17}/> Back to BookLoop</ActionLink>
+        <ActionLink href={routeHref('/')} className="mb-3"><ArrowLeft size={17}/> Back to BookMate</ActionLink>
         <SectionHeading as="h1" tag={content[path].tag} title={content[path].title} description={content[path].description}/>
         <div className="mt-6">{children}</div>
       </div>
@@ -167,7 +167,7 @@ export default function AuthPages({ path, reader, next, resetComplete, navigate,
       <Action type="submit" disabled={Boolean(busy) || photoBusy} className="w-full">{busy ? <><LoaderCircle size={18} className="motion-safe:animate-spin"/>{busy}</> : <>{submitLabel}<ArrowRight size={17}/></>}</Action>
       {verify && <Action variant="quiet" disabled={Boolean(busy)} onClick={() => void run('Resending…', async () => { await authService.resendVerification(); if (mounted.current) { setChallenge(authService.getChallenge('verify')); setCode(''); setNotice('A new demo verification code is ready.') } })}>Resend verification code</Action>}
     </form>}
-    {signIn && <div className="mt-5 border-t border-rule pt-3"><p className="text-sm text-muted">New to BookLoop? <ActionLink href={withNext('/signup', next)}>Create an account</ActionLink></p><Action variant="secondary" disabled={Boolean(busy)} onClick={() => void run('Signing in…', async () => {
+    {signIn && <div className="mt-5 border-t border-rule pt-3"><p className="text-sm text-muted">New to BookMate? <ActionLink href={withNext('/signup', next)}>Create an account</ActionLink></p><Action variant="secondary" disabled={Boolean(busy)} onClick={() => void run('Signing in…', async () => {
       const result = await authService.signIn(demoCredentials.email, demoCredentials.password)
       if (mounted.current && result.status === 'signed-in') finish(result.reader)
     })}>Try the demo reader account</Action></div>}

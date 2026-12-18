@@ -19,7 +19,7 @@ export default function NotificationCenter({ notices, prefs, books, send }: { no
   const watched = books.filter(b => prefs.watched.includes(b.id))
   return <div className="mt-5 space-y-4">
     <section className={`${surface} grid items-center gap-3 md:grid-cols-[minmax(0,1fr)_auto]`}>
-      <div className="flex items-center gap-3"><span className="grid size-12 shrink-0 place-items-center rounded-lg bg-mosswash text-forest"><Bell size={22}/></span><div><h2 className={sectionHeading} aria-live="polite">{unread.length} unread {unread.length === 1 ? 'notification' : 'notifications'}</h2><p className={description}>Updates from your BookLoop session. No emails or push alerts are sent.</p></div></div>
+      <div className="flex items-center gap-3"><span className="grid size-12 shrink-0 place-items-center rounded-lg bg-mosswash text-forest"><Bell size={22}/></span><div><h2 className={sectionHeading} aria-live="polite">{unread.length} unread {unread.length === 1 ? 'notification' : 'notifications'}</h2><p className={description}>Updates from your BookMate session. No emails or push alerts are sent.</p></div></div>
       <div className="flex flex-wrap gap-2"><Action variant="secondary" onClick={() => setPreferences(true)}><SlidersHorizontal size={17}/> Preferences</Action><Action disabled={!unread.length} onClick={() => read(unread.map(n => n.id))}><CheckCheck size={17}/> Mark all as read</Action></div>
     </section>
     <section className={surface}>

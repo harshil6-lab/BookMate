@@ -108,7 +108,7 @@ export function PostCard({ post, social, full = false }: { post: Post; social: S
   return <article className={`${paperCard} space-y-3 p-4 sm:p-5`}>
     <div className="flex flex-wrap items-start gap-2">
       <a href={showPath('reader', post.author)} aria-label={`View ${person?.name ?? 'reader'}`} className="grid size-11 shrink-0 place-items-center rounded-full"><Portrait key={person?.photo} person={person}/></a>
-      <div className="min-w-0 flex-1"><a className="inline-flex min-h-6 items-center text-sm font-bold text-forest hover:underline" href={showPath('reader', post.author)}>{person?.name ?? 'BookLoop reader'}</a><p className={`${secondary} [overflow-wrap:anywhere]`}>{person?.campus || 'BookLoop community'} · <time dateTime={post.at}>{new Date(post.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</time>{post.edited && ' · edited'}</p></div>
+      <div className="min-w-0 flex-1"><a className="inline-flex min-h-6 items-center text-sm font-bold text-forest hover:underline" href={showPath('reader', post.author)}>{person?.name ?? 'BookMate reader'}</a><p className={`${secondary} [overflow-wrap:anywhere]`}>{person?.campus || 'BookMate community'} · <time dateTime={post.at}>{new Date(post.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</time>{post.edited && ' · edited'}</p></div>
       {post.request ? <Badge>{post.request.resolved ? 'Request closed' : 'Book request'}</Badge> : club ? <ActionLink href={showPath('club', club.id)} className="text-left">{club.name}</ActionLink> : <Badge>Reader notes</Badge>}
     </div>
     <p className="whitespace-pre-wrap text-sm leading-6 text-ink [overflow-wrap:anywhere] sm:text-[15px]">{post.text}</p>
@@ -124,7 +124,7 @@ export function PostCard({ post, social, full = false }: { post: Post; social: S
     </div>
     {expanded && <div className="space-y-3 border-t border-rule pt-3">
       {post.comments.filter(c => !c.parent).map(c => <div key={c.id} className="space-y-2 rounded-lg bg-paper p-3">
-        {[c, ...post.comments.filter(entry => entry.parent === c.id)].map(entry => <div key={entry.id} className={entry.parent ? 'ml-3 border-l border-rule pl-3 sm:ml-6' : ''}><ActionLink className="text-left" href={showPath('reader', entry.author)}>{author(entry.author)?.name ?? 'BookLoop reader'}</ActionLink><p className={`${secondary} whitespace-pre-wrap [overflow-wrap:anywhere]`}>{entry.text}</p></div>)}
+        {[c, ...post.comments.filter(entry => entry.parent === c.id)].map(entry => <div key={entry.id} className={entry.parent ? 'ml-3 border-l border-rule pl-3 sm:ml-6' : ''}><ActionLink className="text-left" href={showPath('reader', entry.author)}>{author(entry.author)?.name ?? 'BookMate reader'}</ActionLink><p className={`${secondary} whitespace-pre-wrap [overflow-wrap:anywhere]`}>{entry.text}</p></div>)}
         {social.viewer && <Action variant="quiet" className="px-2" aria-pressed={reply === c.id} onClick={() => setReply(reply === c.id ? '' : c.id)}>Reply</Action>}
       </div>)}
       {!post.comments.length && <p className={secondary}>No comments yet. Add a note to begin.</p>}

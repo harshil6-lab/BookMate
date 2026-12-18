@@ -51,7 +51,7 @@ export default function MarketBookCard({ book, actions, list = false, compact = 
       <p className="mt-1 text-sm leading-snug text-muted [overflow-wrap:anywhere]">{book.author}</p>
       <p className="mt-2 text-sm leading-snug text-muted">{book.edition} · {book.condition}</p>
       <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-sm text-muted">
-        <span className="inline-flex items-start gap-1.5"><MapPin size={15} className="mt-0.5 shrink-0"/>{book.area === book.city ? book.city : `${book.area}, ${book.city}`}{distanceKm !== undefined && Number.isFinite(distanceKm) ? ` · ${distanceKm < 10 ? distanceKm.toFixed(1) : Math.round(distanceKm)} km` : ''}</span>
+        <span className="inline-flex items-start gap-1.5"><MapPin size={15} className="mt-0.5 shrink-0"/>{!book.area || book.area === book.city ? book.city : `${book.area}, ${book.city}`}{distanceKm !== undefined && Number.isFinite(distanceKm) ? ` · ${distanceKm < 10 ? distanceKm.toFixed(1) : Math.round(distanceKm)} km` : ''}</span>
         <span className="inline-flex items-center gap-1 whitespace-nowrap font-semibold text-forest" aria-label={book.rating === null ? 'New lender, not yet rated' : `Lender rating ${book.rating.toFixed(1)} out of 5`}><Star size={14} fill="currentColor" className="text-[#8a632b]"/>{book.rating === null ? 'New' : book.rating.toFixed(1)}</span>
       </div>
       <div className="mt-auto pt-3"><div className="flex flex-wrap items-center justify-between gap-x-2 border-t border-rule py-0.5">

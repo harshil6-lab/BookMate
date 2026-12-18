@@ -8,7 +8,7 @@ export type Book = {
   id: string
   title: string
   author: string
-  category: Exclude<Category, 'All books'>
+  category: Exclude<Category, 'All books'> | ''
   city: string
   university: string
   price: number
@@ -24,14 +24,14 @@ export type Book = {
   edition: string
   language: string
   condition: string
-  binding: 'Hardcover' | 'Paperback'
+  binding: 'Hardcover' | 'Paperback' | null
   availability: 'Available' | 'On loan'
   paused?: boolean
   deposit: number
   minDays: number
   maxDays: number
   area: string
-  distance: number
+  distance: number | null
   rating: number | null
   popularity: number
   verified: boolean
@@ -60,6 +60,7 @@ const coords: Record<string, [number, number]> = { Bengaluru: [12.97, 77.59], De
 const lower = (value: string) => value.toLowerCase().normalize('NFKD').replace(/\p{Diacritic}/gu, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
 
 export function distanceFrom(book: Book, origin: string) {
+  if (book.distance === null) return Infinity
   if (book.city === origin) return book.distance
   const from = coords[origin], to = coords[book.city]
   if (!from || !to) return Infinity
@@ -115,14 +116,14 @@ export interface CatalogService {
   remove(id: string): void
 }
 export function bookFromDraft(draft: ListingDraft): Book {
-  const normalized = draft.isbn?.replace(/[-\s]/g, '')
-  const work = inventory.find(book => normalized && book.isbn === normalized)
+  const normalized = draft.isbn?.replace(/[-\s]/g, '') ?? ''
+  const isbn10 = draft.metadata?.isbn10
+  const work = inventory.find(book => (normalized && book.isbn === normalized) || (isbn10 && book.metadata?.isbn10 === isbn10))
     ?? inventory.find(book => lower(book.title) === lower(draft.title) && lower(book.author) === lower(draft.author))
-  const matchingEdition = work?.isbn === normalized
-  return { ...draft, workId: work?.workId ?? draft.id, isbn: normalized ?? '', genre: work?.genre ?? '', subject: work?.subject ?? '', keywords: `${work?.keywords ?? ''} ${draft.note}`.trim(),
-    edition: draft.edition || 'Not specified', language: draft.language || (matchingEdition ? work?.language : '') || 'Not specified', condition: draft.condition || 'Not specified', binding: draft.binding ?? 'Paperback',
-    availability: 'Available', deposit: draft.deposit ?? 0, minDays: draft.minDays ?? 1, maxDays: draft.maxDays ?? 14, area: draft.area || draft.city,
-    distance: 5, rating: null, popularity: 0, verified: false, daysAgo: 0, coverInk: '#fff8e7', design: 1 }
+  return { ...draft, workId: work?.workId ?? draft.id, isbn: normalized, genre: '', subject: '', keywords: draft.note,
+    edition: draft.edition?.trim() || 'Not specified', language: draft.language?.trim() || 'Not specified', condition: draft.condition?.trim() || 'Not specified', binding: draft.binding ?? null,
+    availability: 'Available', deposit: draft.deposit ?? 0, minDays: draft.minDays ?? 1, maxDays: draft.maxDays ?? 14, area: draft.area ?? '',
+    distance: null, rating: null, popularity: 0, verified: false, daysAgo: 0, coverInk: '#fff8e7', design: 1 }
 }
 export const catalog: CatalogService = {
   list: () => [...inventory],

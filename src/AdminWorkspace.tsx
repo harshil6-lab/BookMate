@@ -41,9 +41,9 @@ const statusColors = (status: string) => {
 function Status({ value }: { value: string }) { return <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${statusColors(value)}`}>{value}</span> }
 
 function AdminBrand() {
-  return <a href={url('overview')} className={`inline-flex min-h-11 items-center gap-3 rounded-md ${topFocus}`} aria-label="BookLoop administration overview">
+  return <a href={url('overview')} className={`inline-flex min-h-11 items-center gap-3 rounded-md ${topFocus}`} aria-label="BookMate administration overview">
     <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#f0d7a6] text-forest"><BookOpen size={21}/></span>
-    <span><span className="block font-editorial text-2xl leading-none font-bold text-paper">BookLoop<span className="text-[#f0d7a6]">.</span></span><span className="mt-1 block text-sm font-medium text-[#e1ecdf]">Administration</span></span>
+    <span><span className="block font-editorial text-2xl leading-none font-bold text-paper">BookMate<span className="text-[#f0d7a6]">.</span></span><span className="mt-1 block text-sm font-medium text-[#e1ecdf]">Administration</span></span>
   </a>
 }
 function AdminNavigation({ page, principal, close, leave, light = false }: { page?: AdminPageKey; principal: AdminPrincipal; close?: () => void; leave: () => void; light?: boolean }) {
@@ -67,7 +67,7 @@ export function AdminAccess({ canEnter, enter }: { canEnter: boolean; enter: () 
         <p className="flex items-center gap-2 text-sm font-semibold text-forest"><ShieldCheck size={18}/> Restricted workspace</p>
         <h1 className="mt-2 font-editorial text-3xl font-semibold text-forest sm:text-4xl">Administration access</h1>
         <p className={`mt-3 ${muted}`}>{canEnter ? 'Start a mock operator session to explore the administration dashboard. No staff credentials are collected.' : 'This reader session cannot enter the demo administration workspace. Use the signed-out demo or the designated demo reader account.'}</p>
-        <div className="mt-5 flex flex-wrap gap-2">{canEnter && <Action onClick={enter}>Open admin sandbox <ArrowRight size={17}/></Action>}<ActionLink variant="secondary" href="#/">Back to BookLoop</ActionLink></div>
+        <div className="mt-5 flex flex-wrap gap-2">{canEnter && <Action onClick={enter}>Open admin sandbox <ArrowRight size={17}/></Action>}<ActionLink variant="secondary" href="#/">Back to BookMate</ActionLink></div>
         <p className={`mt-4 rounded-lg bg-mosswash p-3 ${muted}`}>This is a frontend prototype, not a security boundary. A production server must authenticate staff, authorize actions and store audit records.</p>
       </div>
     </main>
@@ -230,6 +230,6 @@ export default function AdminWorkspace({ path, data, principal, initialRecord, l
         <p className={`${muted} border-t border-rule pt-3`}>Session-only administration. These mock role checks do not provide production authorization. No real payments, identity checks or external moderation actions are performed.</p>
       </main>
     </div>
-    {menu && <Dialog drawer title="BookLoop administration" onClose={() => setMenu(false)}><AdminNavigation page={page} principal={principal} close={() => setMenu(false)} leave={leave} light/></Dialog>}
+    {menu && <Dialog drawer title="BookMate administration" onClose={() => setMenu(false)}><AdminNavigation page={page} principal={principal} close={() => setMenu(false)} leave={leave} light/></Dialog>}
   </div>
 }

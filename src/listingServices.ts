@@ -1,12 +1,12 @@
 import type { ReaderProfile } from './authService'
-import { catalog, defaultFilters, type Book, type ListingDraft } from './catalog'
+import { catalog, categories, defaultFilters, type Book, type ListingDraft } from './catalog'
 import { bookFacts, type InspectionMedia } from './listingDetails'
 
 export const photoSlots = [['front', 'Front cover'], ['back', 'Back cover'], ['spine', 'Spine'], ['edges', 'Page edges'], ['condition', 'Condition detail']] as const
 export type PhotoSlot = typeof photoSlots[number][0]
 export type UploadedPhoto = { src: string; name: string }
 export type WizardDraft = {
-  title: string; subtitle: string; author: string; isbn: string; publisher: string; edition: string; year: string; language: string; category: string; description: string; pages: string; binding: Book['binding']; dimensions: string
+  title: string; subtitle: string; author: string; isbn: string; publisher: string; edition: string; year: string; language: string; category: string; description: string; pages: string; binding: NonNullable<Book['binding']> | ''; dimensions: string
   grade: string; highlighting: boolean; handwriting: boolean; coverDamage: boolean; missingPages: boolean; other: string; conditionNotes: string
   photos: Partial<Record<PhotoSlot, UploadedPhoto>>; thickness: number
   value: string; rate: string; deposit: string; min: string; max: string; late: string; free: boolean; extension: string; cancellation: string
@@ -27,7 +27,7 @@ export const metadataService: BookMetadataService = {
     return books.filter(book => !distinct.has(book.workId) && distinct.add(book.workId)).slice(0, 5).map(book => {
       const facts = Object.fromEntries(bookFacts(book))
       const get = (key: string) => facts[key] === 'Not provided' ? '' : facts[key] ?? ''
-      return { title: book.title, author: book.author, isbn: book.isbn || book.metadata?.isbn10 || '', subtitle: book.metadata?.subtitle ?? (book.isbn === '9780857197689' ? 'Timeless lessons on wealth, greed, and happiness' : ''), publisher: get('Publisher'), year: get('Publication year'), pages: get('Pages'), edition: get('Edition'), language: get('Language'), category: book.category, description: book.note, binding: book.binding }
+      return { title: book.title, author: book.author, isbn: book.isbn || book.metadata?.isbn10 || '', subtitle: book.metadata?.subtitle ?? '', publisher: get('Publisher'), year: get('Publication year'), pages: get('Pages'), edition: get('Edition'), language: get('Language'), category: book.category, description: book.note, binding: book.binding ?? '' }
     })
   },
 }
@@ -59,7 +59,7 @@ export const imageService: ListingImageService = {
 }
 
 export function newDraft(profile: ReaderProfile): WizardDraft {
-  return { title: '', subtitle: '', author: '', isbn: '', publisher: '', edition: '', year: '', language: 'English', category: '', description: '', pages: '', binding: 'Paperback', dimensions: '',
+  return { title: '', subtitle: '', author: '', isbn: '', publisher: '', edition: '', year: '', language: '', category: '', description: '', pages: '', binding: '', dimensions: '',
     grade: '', highlighting: false, handwriting: false, coverDamage: false, missingPages: false, other: '', conditionNotes: '', photos: {}, thickness: 1,
     value: '', rate: '', deposit: '0', min: '1', max: '14', late: '0', free: false, extension: 'By request before the return date', cancellation: 'Free cancellation before handover',
     blocked: [], city: profile.city, campus: profile.institution, pickup: '', handover: 'Meet at a public pickup point', delivery: false, deliveryFee: '0', deliveryArea: '' }
@@ -78,6 +78,7 @@ export function loadDraft(email: string, profile: ReaderProfile) {
 
 export function buildListing(d: WizardDraft, profile: ReaderProfile, id: string): ListingDraft {
   const isbn = d.isbn.trim().replace(/[-\s]/g, '').toUpperCase()
+  const category = categories.slice(1).find(value => value === d.category)
   const media: InspectionMedia = { thickness: d.thickness, photos: [] }
   for (const [slot, label] of photoSlots) {
     const photo = d.photos[slot]
@@ -86,8 +87,8 @@ export function buildListing(d: WizardDraft, profile: ReaderProfile, id: string)
     media.photos?.push({ src: photo.src, label })
   }
   return { id, title: d.title.trim() || 'Your book', author: d.author.trim() || 'Author not entered', isbn: isbn.length === 13 ? isbn : '',
-    category: (d.category || 'Fiction') as ListingDraft['category'], note: d.description.trim(), edition: d.edition.trim(), language: d.language.trim(),
-    city: d.city.trim(), university: d.campus.trim(), area: d.pickup.trim(), price: d.free ? 0 : Number(d.rate), condition: d.grade, binding: d.binding,
+    category: category && category !== 'All books' ? category : '', note: d.description.trim(), edition: d.edition.trim(), language: d.language.trim(),
+    city: d.city.trim(), university: d.campus.trim(), area: d.pickup.trim(), price: d.free ? 0 : Number(d.rate), condition: d.grade, binding: d.binding || null,
     deposit: Number(d.deposit), minDays: Number(d.min), maxDays: Number(d.max), tint: '#e9e8d9', cover: '#173f35',
     metadata: { subtitle: d.subtitle.trim(), isbn10: isbn.length === 10 ? isbn : '', publisher: d.publisher.trim(), year: d.year, pages: d.pages, dimensions: d.dimensions.trim(), originalValue: d.value === '' ? undefined : Number(d.value) },
     physical: { highlighting: d.highlighting, handwriting: d.handwriting, coverDamage: d.coverDamage, missingPages: d.missingPages, other: d.other.trim(), notes: d.conditionNotes.trim() },

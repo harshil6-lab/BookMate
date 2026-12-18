@@ -37,7 +37,7 @@ export function seedRentals(): Rental[] {
       amount: index === 1 ? 0 : amounts.total - discount, at: events.find(item => item.status === 'PAID')?.at ?? events.at(-1)!.at, items: chargeItems(amounts, discount) }
     return [{
       id: `demo-${bookId}`, book, status, scenario, borrower: lent ? 'demo-borrower' : demoRentalEmail, borrowerName: lent ? 'Arjun Mehta' : 'Aanya Sharma',
-      lender: lent ? demoRentalEmail : null, lenderName: lent ? 'Aanya Sharma' : 'BookLoop demo lender',
+      lender: lent ? demoRentalEmail : null, lenderName: lent ? 'Aanya Sharma' : 'BookMate demo lender',
       quote: { ...amounts, start: addDays(today, first), end: addDays(today, last), days, method: 'Pickup' },
       events,
       payments: index > 0 ? [payment] : [], discount, reviews: {},

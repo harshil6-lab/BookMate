@@ -18,7 +18,7 @@ function FinanceHeader({ area, copy, extra, signedIn = true }: { area: Area; cop
   return <>
     <header className="relative isolate overflow-hidden rounded-xl bg-forest px-5 py-5 text-paper sm:px-7 sm:py-6">
       <svg aria-hidden="true" viewBox="0 0 260 150" className="pointer-events-none absolute right-0 bottom-0 -z-10 hidden h-full w-auto text-gold/45 sm:block"><g fill="none" stroke="currentColor"><path d="M62 160a96 96 0 0 1 192 0M76 160a82 82 0 0 1 164 0M90 160a68 68 0 0 1 136 0M104 160a54 54 0 0 1 108 0"/><path d="M158 14v22m-11-11h22M100 49v12m-6-6h12m108-6v12m-6-6h12M129 105v32h58v-32l-29-15zm7 26v-17m11 17v-17m11 17v-17m11 17v-17m11 17v-17m-54 24h64"/></g></svg>
-      <p className="flex items-center gap-2 text-sm font-semibold tracking-wider text-gold uppercase"><Icon size={17}/> BookLoop finances</p>
+      <p className="flex items-center gap-2 text-sm font-semibold tracking-wider text-gold uppercase"><Icon size={17}/> BookMate finances</p>
       <div className="mt-1 flex flex-wrap items-end justify-between gap-3"><div className="max-w-xl"><h1 className="font-editorial text-[clamp(2.2rem,4.5vw,3.35rem)] leading-tight font-semibold">{area}</h1><p className="mt-1 max-w-md text-sm leading-relaxed">{copy}</p></div>{extra}</div>
     </header>
     {signedIn && <nav aria-label="Financial pages" className="flex min-w-0 flex-wrap gap-1 rounded-lg border border-rule bg-white/60 p-1">{links.map(([label, path, Icon]) => <ActionLink key={path} href={`#${path}`} variant="quiet" aria-current={label === area ? 'page' : undefined} className={`gap-1.5 px-2.5 sm:px-4 ${label === area ? 'bg-mosswash' : ''}`}><Icon size={16}/>{label}</ActionLink>)}</nav>}
@@ -45,9 +45,9 @@ function Range({ period, change, today, id }: { period: Period; change: (period:
   </div>{bad && <p role="alert" className="mt-2 text-sm text-[#6e3526]">Choose an end date on or after the start date.</p>}</fieldset>
 }
 function download(name: string, lines: string[]) {
-  const url = URL.createObjectURL(new Blob([['BookLoop · sandbox document', ...lines, '', 'Simulated only. Not a tax invoice or proof of payment. No real funds moved.'].join('\n')], { type: 'text/plain;charset=utf-8' }))
+  const url = URL.createObjectURL(new Blob([['BookMate · sandbox document', ...lines, '', 'Simulated only. Not a tax invoice or proof of payment. No real funds moved.'].join('\n')], { type: 'text/plain;charset=utf-8' }))
   const link = document.createElement('a')
-  link.href = url; link.download = `bookloop-${name.replace(/[^a-z0-9-]/gi, '-')}.txt`; link.click()
+  link.href = url; link.download = `bookmate-${name.replace(/[^a-z0-9-]/gi, '-')}.txt`; link.click()
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 const stamped = (at: string) => <time dateTime={at}>{dateText(dayOf(at))}</time>
@@ -131,7 +131,7 @@ function MonthlyEarnings({ settled, today, period }: { settled: Rental[]; today:
 }
 function PayoutDetails({ payout, close }: { payout: Payout; close: () => void }) {
   return <Document type="Mock payout statement" title={payout.completed ? 'Completed payout' : 'Pending payout'} id={payout.id} date={payout.completed ?? payout.requested}
-    notes={['Destination: BookLoop demo wallet. No bank account is connected.', `Requested ${dateText(dayOf(payout.requested))}.`]}
+    notes={['Destination: BookMate demo wallet. No bank account is connected.', `Requested ${dateText(dayOf(payout.requested))}.`]}
     lines={payout.settlements.map(item => ({ label: item.title, amount: item.amount }))} total={payout.amount} close={close} totalLabel="Payout amount"/>
 }
 export function Earnings({ rentals, account, email, today, onRequest, onComplete }: {

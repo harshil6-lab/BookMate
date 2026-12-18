@@ -22,7 +22,7 @@ const time = (value: string) => new Date(value).toLocaleTimeString('en-IN', { ho
 const day = (value: string) => new Date(value).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
 const shortStamp = (value: string) => day(value) === day(new Date().toISOString()) ? time(value) : new Date(value).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
 const threadStyle = 'min-w-0 rounded-lg border border-rule bg-[#fffdf8]'
-const nameOf = (p: MessagingProps, id: string, thread?: Thread) => p.people.find(person => person.id === id)?.name ?? thread?.names?.[id] ?? 'BookLoop reader'
+const nameOf = (p: MessagingProps, id: string, thread?: Thread) => p.people.find(person => person.id === id)?.name ?? thread?.names?.[id] ?? 'BookMate reader'
 const peerOf = (t: Thread, actor: string) => t.peers.find(id => id !== actor) ?? ''
 const subject = (p: MessagingProps, t: Thread) => t.kind === 'club' ? t.name : nameOf(p, peerOf(t, p.actor), t)
 
@@ -100,9 +100,9 @@ function ChatRoom({ p, thread, open }: { p: MessagingProps; thread: Thread; open
       <div className="min-w-0 flex-1"><h2 className="font-editorial text-xl leading-tight font-semibold text-forest [overflow-wrap:anywhere]">{subject(p, thread)}</h2><p className={`flex flex-wrap items-center gap-1.5 ${description}`}><span aria-hidden="true" className={`size-2 rounded-full ${online ? 'bg-[#44784f]' : 'bg-[#846c45]'}`}/>{thread.kind === 'club' ? `${contacts.length + 1} members · ${online} demo online` : blocked ? 'Messaging blocked' : !showsPresence(p.state, peer, p.actor) ? 'Presence hidden' : online ? 'Demo online' : 'Demo offline'}{muted && <><BellOff size={14}/> Muted</>}</p></div>
       <IconButton label="Conversation options" aria-haspopup="dialog" onClick={() => { setError(''); setDialog('options') }}><MoreHorizontal size={23}/></IconButton>
     </header>
-    <div className="border-b border-rule px-3 py-2 sm:px-4">{rental ? <RentalCard rental={rental} email={p.email}/> : contextBook ? <ActionLink href={`#${listingPath(contextBook)}`}><BookOpen size={16}/> {contextBook.title} <ArrowRight size={15}/></ActionLink> : <p className={description}>{thread.kind === 'club' ? 'Members-only reading club chat' : 'Private BookLoop conversation'}</p>}</div>
+    <div className="border-b border-rule px-3 py-2 sm:px-4">{rental ? <RentalCard rental={rental} email={p.email}/> : contextBook ? <ActionLink href={`#${listingPath(contextBook)}`}><BookOpen size={16}/> {contextBook.title} <ArrowRight size={15}/></ActionLink> : <p className={description}>{thread.kind === 'club' ? 'Members-only reading club chat' : 'Private BookMate conversation'}</p>}</div>
     <div ref={feed} tabIndex={0} role="log" aria-label="Messages" className="h-[clamp(13rem,43dvh,31rem)] space-y-3 overflow-y-auto px-3 py-4 focus-visible:-outline-offset-2 sm:px-5">
-      {!messages.length && <div className="grid h-full place-items-center text-center"><div><MessageCircle size={22} className="mx-auto mb-2 text-forest"/><p className="text-sm font-semibold text-forest">Start the conversation</p><p className={description}>Keep handovers and reading plans in BookLoop.</p></div></div>}
+      {!messages.length && <div className="grid h-full place-items-center text-center"><div><MessageCircle size={22} className="mx-auto mb-2 text-forest"/><p className="text-sm font-semibold text-forest">Start the conversation</p><p className={description}>Keep handovers and reading plans in BookMate.</p></div></div>}
       {messages.map((m, index) => {
         const self = m.from === p.actor
         const attached = p.books.find(b => b.id === m.bookId)

@@ -116,7 +116,7 @@ export default function CommunityHub({ social, path, query, campus }: { social: 
   const options = [...topLinks, ...(social.viewer ? [{ label: 'My reader profile', path: `reader/${social.viewer}`, icon: UserRound }] : []), ...(social.viewer === demoPerson ? [{ label: 'Moderation', path: 'moderation', icon: ShieldCheck }] : [])]
   return <div className={`${pageWidth} space-y-4 py-5 sm:space-y-5 sm:py-8`}>
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <ActionLink href={showPath()} className="gap-2"><span className="grid size-9 place-items-center rounded-lg bg-forest text-paper"><BookOpen size={18}/></span><span className="font-editorial text-xl font-semibold">BookLoop Community</span></ActionLink>
+      <ActionLink href={showPath()} className="gap-2"><span className="grid size-9 place-items-center rounded-lg bg-forest text-paper"><BookOpen size={18}/></span><span className="font-editorial text-xl font-semibold">BookMate Community</span></ActionLink>
       <div className="w-full min-w-0 sm:max-w-[370px]"><SearchBox key={query} query={query}/></div>
     </div>
     {feed && <section className="grid overflow-hidden rounded-xl border border-forest bg-forest text-paper md:grid-cols-[1.05fr_1fr]">

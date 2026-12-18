@@ -11,7 +11,7 @@ export const accountRoutes = [
   { path: '/account/rentals', label: 'My Rentals', icon: BookOpen, description: 'Manage the books you borrow and lend, from request to return.' },
   { path: '/account/listings', label: 'My Listings', icon: BookCopy, description: 'Manage the books you make available to other readers.' },
   { path: '/account/bookshelf', label: 'My Bookshelf', icon: BookMarked, description: 'Keep your next reads in one place.' },
-  { path: '/account/impact', label: 'Personal Impact', icon: Repeat2, description: 'See how your books move through the BookLoop community.' },
+  { path: '/account/impact', label: 'Personal Impact', icon: Repeat2, description: 'See how your books move through the BookMate community.' },
   { path: '/account/earnings', label: 'Earnings', icon: ChartNoAxesCombined, description: 'Review lending income, settlement statements, and simulated payouts.' },
   { path: '/account/billing', label: 'Billing', icon: CreditCard, description: 'View rental charges, deposit refunds, invoices, and subscription payments.' },
   { path: '/account/membership', label: 'Membership', icon: Crown, description: 'Compare Free, Reader Plus, and Lender Pro, and manage your sandbox plans.' },

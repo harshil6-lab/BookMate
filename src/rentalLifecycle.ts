@@ -202,7 +202,7 @@ export function transition(r: Rental, cmd: Command, role: Role, all: Rental[], t
 }
 
 export function rentalDocuments(r: Rental) {
-  const lines = [`BookLoop sandbox · ${r.id.toUpperCase()}`, r.book.title, `Borrower: ${r.borrowerName} · Lender: ${r.lenderName}`, `${dateText(r.quote.start)} → ${dateText(r.quote.end)} (${r.quote.days} days)`, `Daily rate: ${money(r.quote.daily)}`, ...chargeItems(r.quote, r.discount).map(item => `${item.label}: ${money(item.amount)}`), `Total: ${money(amountDue(r))}`]
+  const lines = [`BookMate sandbox · ${r.id.toUpperCase()}`, r.book.title, `Borrower: ${r.borrowerName} · Lender: ${r.lenderName}`, `${dateText(r.quote.start)} → ${dateText(r.quote.end)} (${r.quote.days} days)`, `Daily rate: ${money(r.quote.daily)}`, ...chargeItems(r.quote, r.discount).map(item => `${item.label}: ${money(item.amount)}`), `Total: ${money(amountDue(r))}`]
   return {
     agreement: [...lines, `Handover: ${r.quote.method}${r.handoff ? ` · ${dateText(r.handoff.day)}, ${r.handoff.time} · ${r.handoff.place}` : ''}`, `Cancellation: ${cancellationTerms(r)}`, `Extension: ${r.book.terms?.extension || 'By request before the return date'}`, 'Demonstration only. Not a legal agreement or proof of payment.'].join('\n'),
     receipt: [...lines, ...r.payments.filter(p => p.success).map(p => `${p.ref} · ${p.method} · ${money(p.amount)} approved`), `Total sandbox payments: ${money(paidAmount(r))}`, ...(r.refund !== undefined ? [`Deposit refund: ${money(r.refund)}`] : []), ...(r.cancellationRefund !== undefined ? [`Cancellation refund: ${money(r.cancellationRefund)}`] : []), ...(r.settlement !== undefined ? [`Lender settlement: ${money(r.settlement)}`] : []), 'No real funds were moved.'].join('\n'),

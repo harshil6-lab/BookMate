@@ -6,9 +6,9 @@ import { Action } from './publicUi'
 import { IconButton } from './ui'
 
 export function DetailPhoto({ src, label, className = '' }: { src: string; label: string; className?: string }) {
-  const [failed, setFailed] = useState(false)
-  return failed ? <span role="img" aria-label={`${label}: image unavailable`} className={`${className} grid place-items-center bg-mosswash text-forest`}><ImageOff size={25}/></span>
-    : <img src={src} alt={label} draggable={false} onError={() => setFailed(true)} className={className}/>
+  const [failedSrc, setFailedSrc] = useState<string>()
+  return failedSrc === src ? <span role="img" aria-label={`${label}: image unavailable`} className={`${className} grid place-items-center bg-mosswash text-forest`}><ImageOff size={25}/></span>
+    : <img src={src} alt={label} draggable={false} onError={() => setFailedSrc(src)} className={className}/>
 }
 
 const views = [['Front', -18, -7], ['Back', 164, -7], ['Spine', 75, -6], ['Page edges', -76, -11]] as const
@@ -40,6 +40,11 @@ export default function InspectionViewer({ book }: { book: Book }) {
   const stage = useRef<HTMLDivElement>(null)
   const points = useRef(new Map<number, { x: number; y: number }>())
   const support = is3d()
+  useEffect(() => {
+    const syncFullscreen = () => setNative(document.fullscreenElement === stage.current)
+    document.addEventListener('fullscreenchange', syncFullscreen)
+    return () => document.removeEventListener('fullscreenchange', syncFullscreen)
+  }, [])
   const paperback = book.binding === 'Paperback'
   const setView = (view: typeof views[number]) => { setActive(view[0]); setPose(p => ({ ...p, yaw: view[1], pitch: view[2] })) }
   const zoom = (amount: number) => setPose(p => ({ ...p, zoom: clamp(p.zoom + amount, .72, 1.62) }))
@@ -68,10 +73,10 @@ export default function InspectionViewer({ book }: { book: Book }) {
   const depth = (paperback ? 1.35 : 1.9) * (media?.thickness ?? 1)
   const attrs = { '--cover': book.cover, '--cover-ink': book.coverInk, '--depth': `${depth}rem`, '--half': `${depth / 2}rem` } as CSSProperties
   async function fullscreen() {
-    if (document.fullscreenElement) { await document.exitFullscreen(); setNative(false); return }
     const host = stage.current
+    if (host && document.fullscreenElement === host) { await document.exitFullscreen(); return }
     if (host?.requestFullscreen) {
-      try { await host.requestFullscreen(); setNative(true); host.addEventListener('fullscreenchange', () => { if (document.fullscreenElement !== host) setNative(false) }, { once: true }); return } catch { /* embedded browsers may deny native fullscreen */ }
+      try { await host.requestFullscreen(); return } catch { /* embedded browsers may deny native fullscreen */ }
     }
     setLarge(true)
   }
@@ -113,7 +118,7 @@ export default function InspectionViewer({ book }: { book: Book }) {
         <IconButton label="Reset view" disabled={!support} onClick={() => { setPose({ yaw: -18, pitch: -7, zoom: 1 }); setActive('Front') }}><RotateCcw size={17}/></IconButton>
       </div>
     </div>
-    {native && <div className="absolute inset-x-0 top-14 flex justify-center"><div className="flex flex-wrap gap-1 rounded-lg bg-paper p-1">{presets()}</div></div>}
+    {!expanded && native && <div className="absolute inset-x-0 top-14 flex justify-center"><div className="flex flex-wrap gap-1 rounded-lg bg-paper p-1">{presets()}</div></div>}
   </div>
   const presets = () => views.map(view => <Action key={view[0]} variant={active === view[0] ? 'primary' : 'secondary'} aria-pressed={active === view[0]} disabled={!support} className="flex-1 whitespace-nowrap px-2.5" onClick={() => setView(view)}>{view[0]}</Action>)
   return <>

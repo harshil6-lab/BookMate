@@ -3,7 +3,7 @@ import { rentalAmounts, toPaise, type RentalAmounts, type RentalRates } from './
 
 export type InspectionPhoto = { src: string; label: string }
 export type InspectionMedia = { front?: string; back?: string; spine?: string; edges?: string; photos?: InspectionPhoto[]; thickness?: number }
-export type ListingMetadata = { subtitle?: string; isbn10?: string; publisher?: string; year?: string; pages?: string; dimensions?: string; originalValue?: number }
+export type ListingMetadata = { subtitle?: string; isbn10?: string; publisher?: string; year?: string; pages?: string; dimensions?: string; audience?: string; originalValue?: number }
 export type PhysicalReport = { highlighting: boolean; handwriting: boolean; coverDamage: boolean; missingPages: boolean; other: string; notes: string }
 export type LenderTerms = { blockedDates: string[]; lateFee: number; extension: string; cancellation: string; handover: string; delivery?: { fee: number; area: string } }
 export type RentalQuote = RentalAmounts & { start: string; end: string; days: number; method: 'Pickup' | 'Delivery' }
@@ -19,15 +19,14 @@ export const getMedia = (book: Book) => book.inspection ?? (isSample(book) ? sam
 export const lenderName = (book: Book) => book.owner?.name ?? (sampleLender.listingIds.includes(book.id) ? sampleLender.name : unavailable)
 
 export function bookFacts(book: Book): [string, string][] {
-  const sample = book.isbn === '9780857197689'
   const meta = book.metadata
   return [
-    ['ISBN-10', meta?.isbn10 || (sample && !meta ? '0857197681' : unavailable)], ['ISBN-13', book.isbn || unavailable],
-    ['Publisher', meta?.publisher || (sample && !meta ? 'Harriman House' : unavailable)], ['Publication year', meta?.year || (sample && !meta ? '2020' : unavailable)],
+    ['ISBN-10', meta?.isbn10 || unavailable], ['ISBN-13', book.isbn || unavailable],
+    ['Publisher', meta?.publisher || unavailable], ['Publication year', meta?.year || unavailable],
     ['Edition', book.edition === 'Not specified' ? unavailable : book.edition], ['Language', book.language === 'Not specified' ? unavailable : book.language],
     ['Genre', book.genre || unavailable], ['Academic subject', book.subject || unavailable],
-    ['Pages', meta?.pages || (sample && !meta ? '256' : unavailable)], ['Binding', book.binding], ['Physical dimensions', meta?.dimensions || unavailable],
-    ['Intended audience', sample ? 'General readers interested in personal finance' : unavailable], ['Original book value', meta?.originalValue === undefined ? unavailable : `₹${meta.originalValue.toLocaleString('en-IN')}`],
+    ['Pages', meta?.pages || unavailable], ['Binding', book.binding || unavailable], ['Physical dimensions', meta?.dimensions || unavailable],
+    ['Intended audience', meta?.audience || unavailable], ['Original book value', meta?.originalValue === undefined ? unavailable : `₹${meta.originalValue.toLocaleString('en-IN')}`],
   ]
 }
 

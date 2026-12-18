@@ -10,7 +10,6 @@ import { money, percent, type RentalRates } from './money'
 const panel = 'min-w-0 rounded-xl border border-rule bg-white/70 p-4 sm:p-6'
 const sectionTitle = 'font-editorial text-2xl font-semibold text-forest sm:text-[1.7rem]'
 const body = 'text-sm leading-relaxed text-muted'
-const sampleSubtitle = 'Timeless lessons on wealth, greed, and happiness'
 
 function Section({ title, icon, children }: { title: string; icon?: ReactNode; children: ReactNode }) {
   return <section className={panel}><h2 className={`${sectionTitle} flex items-center gap-2.5`}>{icon}{title}</h2><div className="mt-4">{children}</div></section>
@@ -74,7 +73,7 @@ type Props = { book: Book; books: Book[]; saved: boolean; toggleSaved: () => voi
 export default function BookDetails({ book, books, saved, toggleSaved, signInPath, signedIn, own, discussionCount, onRequest, reserved, onMessage, watched, onWatch, onReport, rates }: Props) {
   const [today] = useState(() => dateKey(new Date()))
   const sample = isSample(book)
-  const subtitle = book.metadata?.subtitle || (!book.metadata && book.isbn === '9780857197689' ? sampleSubtitle : '')
+  const subtitle = book.metadata?.subtitle
   const delivery = book.terms?.delivery ?? (sample ? { fee: 35, area: 'near campus' } : undefined)
   const rentable = book.availability === 'Available' && !book.paused && !own
   const [start, setStart] = useState(book.availability === 'Available' ? today : '')
@@ -123,8 +122,8 @@ export default function BookDetails({ book, books, saved, toggleSaved, signInPat
         <h1 className="mt-1 font-editorial text-4xl leading-[1.08] font-semibold tracking-tight text-forest [overflow-wrap:anywhere] xl:text-5xl">{book.title}</h1>
         {subtitle && <p className={`mt-2 ${body}`}>{subtitle}</p>}
         <p className="mt-2 text-base font-semibold text-ink">By {book.author}</p>
-        <div className="mt-3 flex flex-wrap items-center gap-2"><Badge>{book.paused ? 'Paused' : book.availability}</Badge><Badge>{book.binding}</Badge>{book.condition !== 'Not specified' && <Badge>{book.condition} condition</Badge>}</div>
-        <p className={`mt-2 flex items-center gap-1.5 ${body}`}><MapPin size={16} className="shrink-0"/>{book.area === book.city ? book.city : `${book.area}, ${book.city}`}</p>
+        <div className="mt-3 flex flex-wrap items-center gap-2"><Badge>{book.paused ? 'Paused' : book.availability}</Badge>{book.binding && <Badge>{book.binding}</Badge>}{book.condition !== 'Not specified' && <Badge>{book.condition} condition</Badge>}</div>
+        <p className={`mt-2 flex items-center gap-1.5 ${body}`}><MapPin size={16} className="shrink-0"/>{!book.area || book.area === book.city ? book.city : `${book.area}, ${book.city}`}</p>
       </header>
       <aside id="rental-summary" aria-label="Rental summary" className={`${panel} order-3 scroll-m-4 md:sticky md:top-4 md:mt-5`}>
         <div className="flex items-center justify-between gap-2"><p className={kicker}>Rent this copy</p><CalendarDays size={20} className="text-forest"/></div>

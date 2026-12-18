@@ -51,9 +51,9 @@ const financePaths = ['/account/billing', '/account/earnings', membershipPath]
 const validNext = (candidate: string | null) => candidate && (['/', '/marketplace'].includes(candidate) || /^\/community(?:\/[\w%-]+){0,2}$/.test(candidate.split('?')[0]) || /^\/books\/[\w-]+$/.test(candidate) || accountRoutes.some(item => item.path === candidate.split('?')[0])) ? candidate : '/account'
 
 function Brand() {
-  return <a href={href('/')} className="inline-flex min-h-11 shrink-0 items-center gap-2.5 text-forest" aria-label="BookLoop home">
+  return <a href={href('/')} className="inline-flex min-h-11 shrink-0 items-center gap-2.5 text-forest" aria-label="BookMate home">
     <span className="grid size-9 place-items-center rounded-lg bg-forest text-paper"><BookOpen size={21} strokeWidth={1.7} /></span>
-    <span className="font-editorial text-[27px] leading-none font-bold tracking-[-.065em]">BookLoop<span className="text-[#91672c]">.</span></span>
+    <span className="font-editorial text-[27px] leading-none font-bold tracking-[-.065em]">BookMate<span className="text-[#91672c]">.</span></span>
   </a>
 }
 
@@ -134,7 +134,7 @@ function Footer({ signedIn }: { signedIn: boolean }) {
       <div className="col-span-2 md:col-span-1"><Brand /><p className="mt-2 max-w-55 text-sm leading-relaxed text-muted">Knowledge never stops circulating.</p></div>
       {columns.map(column => <nav key={column.label} aria-label={`Footer: ${column.label}`}><p className="mb-1 text-sm font-semibold text-forest">{column.label}</p><div className="grid">{column.links.map(([label, url]) => <ActionLink key={label} href={url} className="w-fit font-normal text-muted hover:text-forest">{label}</ActionLink>)}</div></nav>)}
     </div>
-    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-rule py-2 text-sm text-muted"><p>© {new Date().getFullYear()} BookLoop</p><p>Marketplace and account preview · India</p><ActionLink href={href('/admin')}>Administration sandbox <ArrowRight size={14}/></ActionLink></div>
+    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-rule py-2 text-sm text-muted"><p>© {new Date().getFullYear()} BookMate</p><p>Marketplace and account preview · India</p><ActionLink href={href('/admin')}>Administration sandbox <ArrowRight size={14}/></ActionLink></div>
   </div></footer>
 }
 
@@ -530,7 +530,7 @@ export default function App() {
     }
     if (type === 'reader') {
       const person = community.people.find(p => p.id === id && p.id !== communityViewer)
-      return person ? openThread({ id: privateThread(communityViewer, id), kind: 'direct', name: 'BookLoop reader chat', peers: [communityViewer, id] }) : 'This reader is not available.'
+      return person ? openThread({ id: privateThread(communityViewer, id), kind: 'direct', name: 'BookMate reader chat', peers: [communityViewer, id] }) : 'This reader is not available.'
     }
     const rental = myRentals.find(r => r.id === id)
     if (!rental) return 'This rental is not available to your account.'
@@ -543,7 +543,7 @@ export default function App() {
     if (!communityViewer || owner === readerKey) return 'This lender is not available for chat.'
     const lender = lenderId(book, owner)
     const name = lenderName(book)
-    return openThread({ id: privateThread(communityViewer, lender, book.id), kind: 'direct', name: book.title, bookId: book.id, peers: [communityViewer, lender], names: { [lender]: demoContactNames[lender] ?? (name === unavailable ? 'BookLoop demo lender' : name) } })
+    return openThread({ id: privateThread(communityViewer, lender, book.id), kind: 'direct', name: book.title, bookId: book.id, peers: [communityViewer, lender], names: { [lender]: demoContactNames[lender] ?? (name === unavailable ? 'BookMate demo lender' : name) } })
   }
   const threads = realtime.threads.filter(thread => hasChatAccess(thread, communityViewer, clubMembers))
   const myCases = cases.filter(item => canReadCase(item, rentals.find(r => r.id === item.rentalId), readerKey))
@@ -604,7 +604,7 @@ export default function App() {
   const unreadMessages = threads.reduce((sum, thread) => sum + unreadChat(realtime, thread, communityViewer), 0)
   const markRead = (ids: string[]) => { sendChat({ action: 'notice.read', ids }) }
   const shelfCategories = catalogBooks.filter(book => saved.has(book.id) || data.reading.some(entry => entry.bookId === book.id)).map(book => book.category)
-  const recommendationScore = (book: Book) => Number(Boolean(reader?.profile?.categories.includes(book.category))) * 4
+  const recommendationScore = (book: Book) => Number(Boolean(book.category && reader?.profile?.categories.includes(book.category))) * 4
     + (readerPlus ? shelfCategories.filter(category => category === book.category).length * 3 + (book.city === reader?.profile?.city ? 2 : 0) : 0)
   const recommendations = catalogBooks.filter(book => !book.paused && book.availability === 'Available' && !saved.has(book.id) && !myListings.some(item => item.id === book.id) && !reservationConflict(rentals, book.id, today, addDays(today, book.minDays)))
     .sort((a, b) => recommendationScore(b) - recommendationScore(a) || b.popularity - a.popularity)
@@ -647,14 +647,14 @@ export default function App() {
             const name = lenderName(detail)
             try {
               const day = dateKey(new Date())
-              const rental = createRental(rentalStore.current, detail, quote, reader.email, reader.profile.name, owner, name === unavailable ? 'BookLoop demo lender' : name, day, ratesFor(detail, day))
+              const rental = createRental(rentalStore.current, detail, quote, reader.email, reader.profile.name, owner, name === unavailable ? 'BookMate demo lender' : name, day, ratesFor(detail, day))
               updateRentals([rental, ...rentalStore.current]); setToast('Rental request saved in this session.'); navigate(rentalHref(rental.id, 'borrower').slice(1))
             } catch (error) { return error instanceof Error ? error.message : 'Unable to request this rental.' }
           }}/> :
         authPath ? <AuthPages key={location} path={authPath} reader={reader} next={next} resetComplete={params.get('reset') === 'success'} navigate={navigate} onSession={setSession}/> :
         communityRoute ? <CommunityHub key={location} social={social} path={path} query={params.get('q') ?? ''} campus={reader?.profile?.institution ?? ''}/> :
         path === membershipPath && !reader?.profile ? <div className={`${wrap} py-9 sm:py-12`}><MembershipWorkspace account={emptyFinance} today={today} email="" profileReady={false} signedIn={Boolean(reader)} onAction={managePlan}/></div> :
-        gateAccount ? <div className={`${wrap} py-9`}><PageTitle label={account.label} description={account.description} tag="Reader workspace"/><div className="mt-5"><Empty title={reader ? 'Complete your reader profile' : 'Sign in to your BookLoop account'}>
+        gateAccount ? <div className={`${wrap} py-9`}><PageTitle label={account.label} description={account.description} tag="Reader workspace"/><div className="mt-5"><Empty title={reader ? 'Complete your reader profile' : 'Sign in to your BookMate account'}>
           <p>One account lets you borrow books and lend from your own shelf.</p><div className="mt-3 flex flex-wrap justify-center gap-2"><ActionLink variant="primary" href={withNext(reader ? '/onboarding' : '/signin', location)}>{reader ? 'Set up profile' : 'Sign In'} <ArrowRight size={17}/></ActionLink>{!reader && <ActionLink variant="secondary" href={withNext('/signup', location)}>Get Started</ActionLink>}</div>
         </Empty></div></div> :
         path === listPath && reader?.profile ? <ListingForm key={reader.email} profile={reader.profile} email={reader.email} inventory={catalogBooks} lenderBps={accountRates(emptyFinance, finance, today).lenderBps} onPublish={book => { publishCopies([book]); navigate('/account/listings') }}/> :
@@ -689,17 +689,17 @@ export default function App() {
               ...community.people.filter(p => p.id !== communityViewer).map(p => ({ type: 'reader' as const, id: p.id, name: p.name, detail: p.campus })),
               ...myClubs.map(c => ({ type: 'club' as const, id: c.id, name: c.name, detail: `${c.private ? 'Private' : 'Public'} club · ${c.members.length} members` })),
             ]}/> : <RoutePreview label={account.label}/>}
-        </Workspace> : publicPage ? <div className={`${wrap} py-9`}><PageTitle label={publicPage.label} description={publicPage.description} tag="Discover BookLoop"/><RoutePreview label={publicPage.label}/></div> :
-        <div className={`${wrap} py-9`}><Empty title="This page isn’t in the catalog"><a className={buttonClass.secondary} href={href('/')}>Back to BookLoop</a></Empty></div>}
+        </Workspace> : publicPage ? <div className={`${wrap} py-9`}><PageTitle label={publicPage.label} description={publicPage.description} tag="Discover BookMate"/><RoutePreview label={publicPage.label}/></div> :
+        <div className={`${wrap} py-9`}><Empty title="This page isn’t in the catalog"><a className={buttonClass.secondary} href={href('/')}>Back to BookMate</a></Empty></div>}
     </main>
     <div className={detail ? 'pb-20 md:pb-0' : ''}><Footer signedIn={Boolean(reader)}/></div>
     {menu === 'search' && <Dialog title="Find a book" onClose={() => setMenu(null)}><form onSubmit={submitSearch}>
       <label htmlFor="search-books" className="mb-2 block text-sm font-medium">Search by title, author, ISBN, subject or keyword</label>
       <div className="flex flex-wrap gap-2 sm:flex-nowrap"><input autoFocus id="search-books" type="search" className={fieldClass} value={draft} onChange={event => setDraft(event.target.value)} placeholder="Try Midnight Library" /><button className={buttonClass.primary} type="submit"><Search size={17}/>Search</button></div>
     </form></Dialog>}
-    {(menu === 'account' || menu === 'navigation') && <Dialog drawer title={menu === 'account' ? 'Your account' : 'BookLoop navigation'} onClose={() => setMenu(null)}>
+    {(menu === 'account' || menu === 'navigation') && <Dialog drawer title={menu === 'account' ? 'Your account' : 'BookMate navigation'} onClose={() => setMenu(null)}>
       {reader && <div className="mb-3 flex items-center gap-3 rounded-md bg-mosswash p-3"><ReaderAvatar reader={reader} key={reader.profile?.photo}/><div className="min-w-0"><p className="truncate text-sm font-semibold text-forest">{reader.profile?.name ?? reader.email}</p><p className="text-sm text-muted">Demo reader account</p></div></div>}
-      <nav aria-label="All BookLoop destinations" className="grid gap-0.5">
+      <nav aria-label="All BookMate destinations" className="grid gap-0.5">
         {menu === 'navigation' && publicNav.map(({ path: link, label, url, icon: Icon }) => <ActionLink key={link} variant="quiet" className="justify-start" href={url} aria-current={path === link ? 'page' : undefined} onClick={() => setMenu(null)}><Icon size={17}/>{label}</ActionLink>)}
         {reader ? <>
           {accountRoutes.map(({ path: link, label, icon: Icon }) => <ActionLink key={link} variant="quiet" className={`justify-start ${path === link ? 'bg-mosswash' : ''}`} href={href(link)} aria-current={path === link ? 'page' : undefined} onClick={() => setMenu(null)}><Icon size={17}/>{label}</ActionLink>)}

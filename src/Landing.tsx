@@ -23,7 +23,7 @@ export const clubs = [
   { name: 'The Reading Room', campus: 'IIT Bombay', description: 'A campus club pairing science writing with speculative fiction.' },
 ]
 const questions = [
-  ['Do I need separate accounts to rent and lend?', 'No. Your BookLoop account works both ways. You can look for a book to borrow and list one from your own shelf using the same profile.'],
+  ['Do I need separate accounts to rent and lend?', 'No. Your BookMate account works both ways. You can look for a book to borrow and list one from your own shelf using the same profile.'],
   ['How much does it cost to rent a book?', 'Lenders set their own daily rates and deposits, shown in rupees on each listing. Some copies are free to borrow. No payment is collected in this prototype.'],
   ['How do book handoffs and returns work?', 'In the planned marketplace, the borrower and lender agree on a local pickup, the rental period and the return. The best handoff is one that’s convenient and comfortable for both readers.'],
   ['Do I need to be a student to join?', 'No. Campus communities help readers find one another, but adding a university or institution to your profile is optional.'],
@@ -61,7 +61,7 @@ function Hero({ onSearch, onOpenModel, listLink }: { onSearch: (text: string) =>
       <div className="absolute bottom-3 left-3 flex items-center gap-2 rounded-md border border-rule bg-paper p-1.5 pr-2 shadow-sm sm:bottom-4 sm:left-4">
         <Action variant="quiet" className="whitespace-nowrap" onClick={onOpenModel}><Rotate3D size={19}/> View book in 3D</Action>
       </div>
-      <span className="absolute top-3 right-3 inline-flex items-center gap-1.5 rounded-md bg-forest px-3 py-2 text-xs font-semibold text-paper sm:top-4 sm:right-4"><Sparkles size={14}/> The BookLoop shelf</span>
+      <span className="absolute top-3 right-3 inline-flex items-center gap-1.5 rounded-md bg-forest px-3 py-2 text-xs font-semibold text-paper sm:top-4 sm:right-4"><Sparkles size={14}/> The BookMate shelf</span>
     </div>
   </section>
 }
@@ -93,7 +93,7 @@ export default function Landing({ featured, onSearch, onOpenModel, signedIn }: {
     <div className={`${pageWidth} space-y-14 py-10 sm:space-y-18 sm:py-14`}>
       <section id="featured" tabIndex={-1} aria-labelledby="featured-title">
         <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
-          <SectionHeading id="featured-title" tag="The BookLoop edit" title="Featured books" description="A few good reads making their way from shelf to shelf."/>
+          <SectionHeading id="featured-title" tag="The BookMate edit" title="Featured books" description="A few good reads making their way from shelf to shelf."/>
           <ActionLink href={routeHref('/marketplace')} variant="secondary">View marketplace <ArrowUpRight size={16}/></ActionLink>
         </div>
         {featured}
@@ -105,7 +105,7 @@ export default function Landing({ featured, onSearch, onOpenModel, signedIn }: {
         </div>
       </section>
       <section id="how-it-works" tabIndex={-1} className="scroll-m-5 rounded-xl border border-rule bg-white/60 p-5 sm:p-9" aria-labelledby="how-title">
-        <SectionHeading id="how-title" tag="One account, two ways to read" title="How BookLoop works" description="Borrow a new favourite or lend a well-loved copy. One profile lets you do both."/>
+        <SectionHeading id="how-title" tag="One account, two ways to read" title="How BookMate works" description="Borrow a new favourite or lend a well-loved copy. One profile lets you do both."/>
         <div className="mt-6 grid gap-4 lg:grid-cols-2">
           {steps.map(({ tag, title, items, icon: Icon }, index) => <article key={tag} className="rounded-lg border border-rule bg-paper p-5 sm:p-6">
             <div className="flex items-center gap-2 text-sm font-semibold text-forest"><Icon size={20}/>{tag}</div>

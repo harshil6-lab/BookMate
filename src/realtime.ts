@@ -93,7 +93,7 @@ export function seedRealtime(): RealtimeState {
     ],
     settings: {},
     alerts: { aanya: [
-      { id: 'demo-plan', category: 'Subscriptions', title: 'Explore BookLoop memberships', text: 'Free includes borrowing and lending. Try Reader Plus or Lender Pro with simulated billing.', at: seedTime(65), href: '#/account/membership' },
+      { id: 'demo-plan', category: 'Subscriptions', title: 'Explore BookMate memberships', text: 'Free includes borrowing and lending. Try Reader Plus or Lender Pro with simulated billing.', at: seedTime(65), href: '#/account/membership' },
       { id: 'demo-circle', category: 'Community', title: 'Mira followed you', text: 'See what Mira has been reading and discussing.', at: seedTime(58), href: '#/community/reader/mira', source: 'mira' },
     ] },
     presence: { 'lender:midnight': true, mira: true, arjun: true, kavya: false, dev: false },
@@ -141,7 +141,7 @@ export function createMockRealtime(clubs: MemberLookup, seed = seedRealtime()): 
     later(2400, () => {
       if (state.typing[thread.id] === peer) set({ ...state, typing: { ...state.typing, [thread.id]: '' } })
       if (!available()) return
-      live({ id: crypto.randomUUID(), from: peer, at: now(), text: thread.clubId ? 'Thanks for sharing! I’ll keep that in mind for our next reading circle.' : thread.bookId ? 'Thanks for the update. We can confirm the details here in BookLoop.' : 'Thanks for the note! See you around the reading room.', delivered: true, readBy: [peer], simulated: true }, thread)
+      live({ id: crypto.randomUUID(), from: peer, at: now(), text: thread.clubId ? 'Thanks for sharing! I’ll keep that in mind for our next reading circle.' : thread.bookId ? 'Thanks for the update. We can confirm the details here in BookMate.' : 'Thanks for the note! See you around the reading room.', delivered: true, readBy: [peer], simulated: true }, thread)
     })
   }
   return {
@@ -150,7 +150,7 @@ export function createMockRealtime(clubs: MemberLookup, seed = seedRealtime()): 
     publishNotice,
     shutdown() { timers.forEach(clearTimeout); timers.clear() },
     execute(actor, command) {
-      if (!actor) return 'Sign in to use BookLoop Messages.'
+      if (!actor) return 'Sign in to use BookMate Messages.'
       const prefs = getSettings(state, actor)
       const thread = 'thread' in command && typeof command.thread === 'string' ? state.threads.find(t => t.id === command.thread) : undefined
       if ('thread' in command && typeof command.thread === 'string' && (!thread || !hasChatAccess(thread, actor, clubs))) return 'This conversation is not available to your account.'
@@ -196,7 +196,7 @@ export function createMockRealtime(clubs: MemberLookup, seed = seedRealtime()): 
         case 'reader.report': {
           if (!thread || command.target === actor || !participants(thread, clubs).includes(command.target) || command.reason.trim().length < 8) return 'Choose a reader and describe the issue in at least eight characters.'
           if (state.reports.some(r => r.by === actor && r.target === command.target && r.thread === thread.id && !r.reviewed)) return 'You already have an open report for this reader in this conversation.'
-          set({ ...state, reports: [{ id: crypto.randomUUID(), by: actor, target: command.target, targetName: thread.names?.[command.target] ?? demoContactNames[command.target] ?? 'BookLoop reader', thread: thread.id, reason: command.reason.trim().slice(0, 600), at: now(), reviewed: false }, ...state.reports] })
+          set({ ...state, reports: [{ id: crypto.randomUUID(), by: actor, target: command.target, targetName: thread.names?.[command.target] ?? demoContactNames[command.target] ?? 'BookMate reader', thread: thread.id, reason: command.reason.trim().slice(0, 600), at: now(), reviewed: false }, ...state.reports] })
           return
         }
         case 'report.review':
