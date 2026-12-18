@@ -1,0 +1,9 @@
+version = 0.1
+
+[default.deploy.parameters]
+stack_name = "bookmate-dev"
+profile = "bookmate"
+capabilities = "CAPABILITY_IAM"
+resolve_s3 = true
+confirm_changeset = true
+parameter_overrides = "StageName=dev AllowedOrigins=http://localhost:8443,http://127.0.0.1:8443 LogRetentionDays=7"

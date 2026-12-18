@@ -1,0 +1,131 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: BookMate health API foundation
+
+Parameters:
+  StageName:
+    Type: String
+    Default: dev
+    AllowedPattern: '[a-z][a-z0-9-]{0,19}'
+  AllowedOrigins:
+    Type: CommaDelimitedList
+    Default: 'http://localhost:8443,http://127.0.0.1:8443'
+    AllowedPattern: 'https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?'
+    Description: Exact HTTP(S) frontend origins without a trailing slash
+  LogRetentionDays:
+    Type: Number
+    Default: 7
+    AllowedValues: [1, 3, 5, 7, 14, 30]
+
+Resources:
+  ApiAccessLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/apigateway/bookmate-${StageName}'
+      RetentionInDays: !Ref LogRetentionDays
+      Tags:
+        - Key: Project
+          Value: BookMate
+        - Key: Stage
+          Value: !Ref StageName
+
+  HealthLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/bookmate-${StageName}-health'
+      RetentionInDays: !Ref LogRetentionDays
+      Tags:
+        - Key: Project
+          Value: BookMate
+        - Key: Stage
+          Value: !Ref StageName
+
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      Name: !Sub 'bookmate-${StageName}'
+      StageName: !Ref StageName
+      CorsConfiguration:
+        AllowOrigins: !Ref AllowedOrigins
+        AllowMethods: [GET, OPTIONS]
+        AllowHeaders: [Content-Type]
+        MaxAge: 600
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 20
+        ThrottlingRateLimit: 10
+      AccessLogSettings:
+        DestinationArn: !GetAtt ApiAccessLogs.Arn
+        Format: '{"requestId":"$context.requestId","route":"$context.routeKey","status":"$context.status","responseLength":"$context.responseLength"}'
+      Tags:
+        Project: BookMate
+        Stage: !Ref StageName
+
+  HealthExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: health-log-writer
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt HealthLogs.Arn
+      Tags:
+        - Key: Project
+          Value: BookMate
+        - Key: Stage
+          Value: !Ref StageName
+
+  HealthFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub 'bookmate-${StageName}-health'
+      CodeUri: ../backend/
+      Handler: health.handler
+      Runtime: nodejs22.x
+      Architectures: [x86_64]
+      MemorySize: 128
+      Timeout: 3
+      Role: !GetAtt HealthExecutionRole.Arn
+      LoggingConfig:
+        LogFormat: JSON
+        SystemLogLevel: WARN
+      Environment:
+        Variables:
+          ALLOWED_ORIGINS: !Join [',', !Ref AllowedOrigins]
+      Events:
+        GetHealth:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /health
+            Method: GET
+            PayloadFormatVersion: '2.0'
+      Tags:
+        Project: BookMate
+        Stage: !Ref StageName
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        EntryPoints: [src/handlers/health.ts]
+        Format: esm
+        OutExtension: ['.js=.mjs']
+        Target: es2022
+        Minify: true
+        UseNpmCi: true
+
+Outputs:
+  ApiBaseUrl:
+    Description: BookMate HTTP API base URL
+    Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${StageName}'
+  HealthUrl:
+    Description: BookMate health endpoint
+    Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${StageName}/health'
