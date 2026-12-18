@@ -59,16 +59,16 @@ function AdminNavigation({ page, principal, close, leave, light = false }: { pag
   </nav>
 }
 
-export function AdminAccess({ canEnter, enter }: { canEnter: boolean; enter: () => void }) {
+export function AdminAccess({ canEnter, enter, signInHref }: { canEnter: boolean; enter: () => void; signInHref?: string }) {
   return <div className="grid min-h-dvh place-items-center bg-paper p-5">
     <main id="main" tabIndex={-1} className={`${box} w-full max-w-lg overflow-hidden`}>
       <div className="bg-forest p-6 sm:p-8"><AdminBrand/></div>
       <div className="p-6 sm:p-8">
         <p className="flex items-center gap-2 text-sm font-semibold text-forest"><ShieldCheck size={18}/> Restricted workspace</p>
         <h1 className="mt-2 font-editorial text-3xl font-semibold text-forest sm:text-4xl">Administration access</h1>
-        <p className={`mt-3 ${muted}`}>{canEnter ? 'Start a mock operator session to explore the administration dashboard. No staff credentials are collected.' : 'This reader session cannot enter the demo administration workspace. Use the signed-out demo or the designated demo reader account.'}</p>
-        <div className="mt-5 flex flex-wrap gap-2">{canEnter && <Action onClick={enter}>Open admin sandbox <ArrowRight size={17}/></Action>}<ActionLink variant="secondary" href="#/">Back to BookLoop</ActionLink></div>
-        <p className={`mt-4 rounded-lg bg-mosswash p-3 ${muted}`}>This is a frontend prototype, not a security boundary. A production server must authenticate staff, authorize actions and store audit records.</p>
+        <p className={`mt-3 ${muted}`}>{canEnter ? 'Your account has administrator access.' : signInHref ? 'Sign in with an authorized administrator account.' : 'Your account does not have administrator access.'}</p>
+        <div className="mt-5 flex flex-wrap gap-2">{canEnter ? <Action onClick={enter}>Open admin sandbox <ArrowRight size={17}/></Action> : signInHref && <ActionLink href={signInHref} variant="primary">Sign in</ActionLink>}<ActionLink variant="secondary" href="#/">Back to BookLoop</ActionLink></div>
+        <p className={`mt-4 rounded-lg bg-mosswash p-3 ${muted}`}>Marketplace moderation and finance actions in this workspace use session-only demo data.</p>
       </div>
     </main>
   </div>

@@ -1,4 +1,5 @@
 import type { Category } from './catalog'
+import { demoReaderEmail } from './demoIdentity'
 
 export type ReaderProfile = {
   name: string
@@ -13,7 +14,7 @@ export type ChallengeKind = 'verify' | 'reset'
 export type DemoChallenge = { email: string; code?: string; expiresAt: number }
 type SignInResult = { status: 'signed-in'; reader: Reader } | { status: 'needs-verification' }
 
-// UI depends on this contract; a Cognito adapter can translate these flows later.
+// Historical test fixture. The browser signs in through auth/cognito.
 export interface AuthService {
   signUp(email: string, password: string): Promise<void>
   signIn(email: string, password: string): Promise<SignInResult>
@@ -27,7 +28,7 @@ export interface AuthService {
 }
 
 type MockAccount = Reader & { digest: string; verified: boolean; lastSeen?: string }
-export const demoCredentials = { email: 'reader@bookloop.example', password: 'BookLoop123!' }
+export const demoCredentials = { email: demoReaderEmail, password: 'BookLoop123!' }
 export const emailValid = (email: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
 export const passwordValid = (password: string) => password.length >= 8 && /[a-z]/i.test(password) && /\d/.test(password)
 const wait = () => new Promise<void>(resolve => window.setTimeout(resolve, 430))
