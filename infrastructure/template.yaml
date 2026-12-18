@@ -1,6 +1,9 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
-Description: BookMate health API foundation
+Description: BookMate HTTP API with public health and Cognito-authenticated identity
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
 
 Parameters:
   StageName:
@@ -18,6 +21,88 @@ Parameters:
     AllowedValues: [1, 3, 5, 7, 14, 30]
 
 Resources:
+  ReaderUserPool:
+    Type: AWS::Cognito::UserPool
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Stores verified BookMate reader identities and administrative group membership.
+        must: Retain identities and keep role assignment outside public signup.
+    Properties:
+      UserPoolName: !Sub '${AWS::StackName}-readers'
+      DeletionProtection: ACTIVE
+      UsernameAttributes: [email]
+      UsernameConfiguration:
+        CaseSensitive: false
+      AutoVerifiedAttributes: [email]
+      UserAttributeUpdateSettings:
+        AttributesRequireVerificationBeforeUpdate: [email]
+      VerificationMessageTemplate:
+        DefaultEmailOption: CONFIRM_WITH_CODE
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: false
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+      UserPoolTags:
+        Project: BookMate
+        Stage: !Ref StageName
+
+  ReaderSpaClient:
+    Type: AWS::Cognito::UserPoolClient
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Supports Amplify SRP and SDK-managed sessions for the existing email screens.
+        must: Public client without a client secret or privileged Cognito operations.
+    Properties:
+      ClientName: !Sub '${AWS::StackName}-spa'
+      UserPoolId: !Ref ReaderUserPool
+      GenerateSecret: false
+      ExplicitAuthFlows: [ALLOW_USER_SRP_AUTH]
+      EnableTokenRevocation: true
+      RefreshTokenRotation:
+        Feature: ENABLED
+        RetryGracePeriodSeconds: 10
+      PreventUserExistenceErrors: ENABLED
+      AccessTokenValidity: 15
+      IdTokenValidity: 15
+      RefreshTokenValidity: 1
+      TokenValidityUnits:
+        AccessToken: minutes
+        IdToken: minutes
+        RefreshToken: days
+      ReadAttributes: [email, email_verified]
+      WriteAttributes: [email]
+
+  ReaderGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Defines an optional explicit group for ordinary readers.
+        must: Verified users have reader access even without explicit membership.
+    Properties:
+      UserPoolId: !Ref ReaderUserPool
+      GroupName: Reader
+
+  AdminGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Identifies authorized administrators in signed claims.
+        must: Only authorized AWS administrators may grant group membership.
+    Properties:
+      UserPoolId: !Ref ReaderUserPool
+      GroupName: Admin
+
   ApiAccessLogs:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -42,14 +127,25 @@ Resources:
 
   HttpApi:
     Type: AWS::Serverless::HttpApi
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Extends the deployed HTTP API with a Cognito-protected identity route.
+        must: Preserve the existing API ID, stage, and public health route.
     Properties:
       Name: !Sub 'bookmate-${StageName}'
       StageName: !Ref StageName
       CorsConfiguration:
         AllowOrigins: !Ref AllowedOrigins
         AllowMethods: [GET, OPTIONS]
-        AllowHeaders: [Content-Type]
+        AllowHeaders: [Content-Type, Authorization]
         MaxAge: 600
+      Auth:
+        Authorizers:
+          CognitoJwt:
+            IdentitySource: '$request.header.Authorization'
+            JwtConfiguration:
+              issuer: !Sub 'https://cognito-idp.${AWS::Region}.${AWS::URLSuffix}/${ReaderUserPool}'
+              audience: [!Ref ReaderSpaClient]
       DefaultRouteSettings:
         ThrottlingBurstLimit: 20
         ThrottlingRateLimit: 10
@@ -122,6 +218,89 @@ Resources:
         Minify: true
         UseNpmCi: true
 
+  MeLogs:
+    Type: AWS::Logs::LogGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Limits retention for identity request logs.
+        must: Keep authentication claims, tokens, and contact details out of logs.
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-me'
+      RetentionInDays: !Ref LogRetentionDays
+      Tags:
+        - Key: Project
+          Value: BookMate
+        - Key: Stage
+          Value: !Ref StageName
+
+  MeExecutionRole:
+    Type: AWS::IAM::Role
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Allows only log writes for the identity function.
+        must: Cannot assign Cognito groups or read the user directory.
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: me-log-writer
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt MeLogs.Arn
+
+  MeFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Projects verified Cognito identity and server-resolved roles.
+        must: Requires a Cognito access token through the HTTP API JWT authorizer.
+      BuildMethod: esbuild
+      BuildProperties:
+        EntryPoints: [src/handlers/me.ts]
+        Format: esm
+        OutExtension: ['.js=.mjs']
+        Target: es2022
+        Minify: true
+        UseNpmCi: true
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-me'
+      CodeUri: ../backend/
+      Handler: me.handler
+      Runtime: nodejs22.x
+      MemorySize: 128
+      Timeout: 3
+      Role: !GetAtt MeExecutionRole.Arn
+      LoggingConfig:
+        LogFormat: JSON
+        SystemLogLevel: WARN
+      Environment:
+        Variables:
+          ALLOWED_ORIGINS: !Join [',', !Ref AllowedOrigins]
+          COGNITO_ISSUER: !Sub 'https://cognito-idp.${AWS::Region}.${AWS::URLSuffix}/${ReaderUserPool}'
+          COGNITO_CLIENT_ID: !Ref ReaderSpaClient
+      Events:
+        GetMe:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /me
+            Method: GET
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+      Tags:
+        Project: BookMate
+        Stage: !Ref StageName
+
 Outputs:
   ApiBaseUrl:
     Description: BookMate HTTP API base URL
@@ -129,3 +308,9 @@ Outputs:
   HealthUrl:
     Description: BookMate health endpoint
     Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${StageName}/health'
+  CognitoUserPoolId:
+    Value: !Ref ReaderUserPool
+  CognitoClientId:
+    Value: !Ref ReaderSpaClient
+  AwsRegion:
+    Value: !Ref AWS::Region

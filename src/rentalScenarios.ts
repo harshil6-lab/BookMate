@@ -1,10 +1,10 @@
 import { catalog } from './catalog'
-import { demoCredentials } from './authService'
+import { demoReaderEmail } from './demoIdentity'
 import { addDays, dateKey } from './listingDetails'
 import { chargeItems, demoDiscount, lenderSettlement, rentalAmounts, toPaise } from './money'
 import type { Rental, RentalStatus } from './rentalLifecycle'
 
-const demoRentalEmail = demoCredentials.email
+const demoRentalEmail = demoReaderEmail
 export function seedRentals(): Rental[] {
   const today = dateKey(new Date())
   const books = catalog.list()

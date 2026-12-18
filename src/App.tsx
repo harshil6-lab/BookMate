@@ -2,9 +2,11 @@ import { ArrowRight, Bell, BookOpen, Bookmark, Check, CircleHelp, Crown, LogIn, 
 import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
 import { accountRoutes, publicRoutes } from './routes'
 import { catalog, categories, demoOwnedIds, inr, type Book, type ListingDraft } from './catalog'
-import { Avatar, Badge, buttonClass, Confirmation, CoverFallback, Dialog, Empty, fieldClass, IconButton, Skeleton } from './ui'
+import { Avatar, Badge, buttonClass, Confirmation, CoverFallback, Dialog, Empty, ErrorState, fieldClass, IconButton, Skeleton } from './ui'
 import AuthPages, { authPaths, type AuthPath } from './AuthPages'
-import { authService, demoCredentials, mockAccountAdministration, type Reader } from './authService'
+import { authService } from './auth/cognito'
+import type { AuthenticatedReader as Reader } from './auth/identity'
+import { demoReaderEmail } from './demoIdentity'
 import Landing, { listPath, membershipPath } from './Landing'
 import ListingForm from './ListingForm'
 import { Action, ActionLink, sectionHref, withNext } from './publicUi'
@@ -48,7 +50,7 @@ const publicNav = [
   { path: '/concierge', label: 'AI Concierge', url: href('/concierge'), icon: Sparkles },
 ]
 const financePaths = ['/account/billing', '/account/earnings', membershipPath]
-const validNext = (candidate: string | null) => candidate && (['/', '/marketplace'].includes(candidate) || /^\/community(?:\/[\w%-]+){0,2}$/.test(candidate.split('?')[0]) || /^\/books\/[\w-]+$/.test(candidate) || accountRoutes.some(item => item.path === candidate.split('?')[0])) ? candidate : '/account'
+const validNext = (candidate: string | null) => candidate && (['/', '/marketplace'].includes(candidate) || /^\/(?:community|admin)(?:\/[\w%-]+){0,2}$/.test(candidate.split('?')[0]) || /^\/books\/[\w-]+$/.test(candidate) || accountRoutes.some(item => item.path === candidate.split('?')[0])) ? candidate : '/account'
 
 function Brand() {
   return <a href={href('/')} className="inline-flex min-h-11 shrink-0 items-center gap-2.5 text-forest" aria-label="BookLoop home">
@@ -143,7 +145,7 @@ function Workspace({ path, children, reader, counts = {} }: { path: string; chil
   const links = workspaceOrder.flatMap(item => accountRoutes.filter(route => route.path === item))
   return <div className={`${wrap} grid gap-5 py-7 lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-8 lg:py-9`}>
     <aside className={`self-start rounded-lg border border-rule bg-[#fcfaf5] p-3 ${path === '/account/messages' || path === '/account/notifications' || financePaths.includes(path) ? 'hidden lg:block' : ''}`}>
-      <div className="flex items-center gap-2 border-b border-rule px-2 pb-3"><ReaderAvatar reader={reader} key={reader?.profile?.photo}/><div className="min-w-0"><div className="truncate text-sm font-semibold text-forest">{reader?.profile?.name ?? 'Guest reader'}</div><div className="text-sm text-muted">{reader ? 'Demo reader account' : 'Session bookshelf'}</div></div></div>
+      <div className="flex items-center gap-2 border-b border-rule px-2 pb-3"><ReaderAvatar reader={reader} key={reader?.profile?.photo}/><div className="min-w-0"><div className="truncate text-sm font-semibold text-forest">{reader?.profile?.name ?? 'Guest reader'}</div><div className="text-sm text-muted">{reader ? 'Reader account' : 'Session bookshelf'}</div></div></div>
       <nav aria-label="Reader workspace" className="mt-2 grid grid-cols-2 gap-0.5 sm:grid-cols-3 lg:grid-cols-1">
         {links.map(({ path: link, label, icon: Icon }) => <a key={link} href={href(link)} aria-current={path === link ? 'page' : undefined} className={`flex min-h-11 items-center gap-2 rounded-md px-2 text-sm leading-tight hover:bg-mosswash ${path === link ? 'bg-mosswash font-semibold text-forest' : 'text-muted'}`}><Icon className="shrink-0" size={16}/><span className="min-w-0 flex-1">{label}</span>{counts[link] > 0 && <span className="rounded-full bg-forest px-1.5 py-0.5 text-xs font-bold text-white" aria-label={`${counts[link]} unread`}>{counts[link]}</span>}</a>)}
       </nav>
@@ -186,10 +188,12 @@ export default function App() {
   const [path, query = ''] = location.split('?')
   const params = new URLSearchParams(query)
   const [reader, setReader] = useState<Reader | null>(null)
+  const [sessionCheck, setSessionCheck] = useState<'checking' | 'ready' | 'failed'>('checking')
+  const [sessionAttempt, setSessionAttempt] = useState(0)
   const [community, setCommunity] = useState(seedCommunity)
   const communityStore = useRef(community)
-  const communityIds = useRef<Record<string, string>>({ [demoCredentials.email]: demoPerson })
-  const communityViewer = reader?.profile ? communityIds.current[reader.email] ?? '' : ''
+  const communityIds = useRef<Record<string, string>>({ [demoReaderEmail]: demoPerson })
+  const communityViewer = reader?.profile ? reader.id : ''
   const clubMembers = (id: string) => communityStore.current.clubs.find(club => club.id === id)?.members ?? []
   const [communications] = useState(() => createMockRealtime(clubMembers))
   const realtime = useSyncExternalStore(communications.subscribe, communications.getSnapshot)
@@ -202,7 +206,7 @@ export default function App() {
     setCommunity(changed)
     return true
   }
-  const [listings, setListings] = useState(() => catalog.list().filter(book => (demoOwnedIds as readonly string[]).includes(book.id)).map(book => ({ email: demoCredentials.email, book })))
+  const [listings, setListings] = useState(() => catalog.list().filter(book => (demoOwnedIds as readonly string[]).includes(book.id)).map(book => ({ email: demoReaderEmail, book })))
   const [rentals, setRentals] = useState(seedRentals)
   const rentalStore = useRef(rentals)
   const [cases, setCases] = useState<Dispute[]>(() => rentals.flatMap(r => r.status === 'DISPUTED' && r.dispute ? [{
@@ -213,7 +217,7 @@ export default function App() {
   const caseStore = useRef(cases)
   const updateCases = (next: Dispute[]) => { caseStore.current = next; setCases(next) }
   const [verification, setVerification] = useState<VerificationRequest[]>(() => [
-    { id: 'verify-demo-reader', email: demoCredentials.email, at: new Date(Date.now() - 7_200_000).toISOString(), status: 'Pending' },
+    { id: 'verify-demo-reader', email: demoReaderEmail, at: new Date(Date.now() - 7_200_000).toISOString(), status: 'Pending' },
   ])
   const [adminSession, setAdminSession] = useState(false)
   const [adminConfig, setAdminConfig] = useState(defaultAdminConfig)
@@ -232,7 +236,7 @@ export default function App() {
   const [menu, setMenu] = useState<'navigation' | 'account' | 'search' | null>(null)
   const [search, setSearch] = useState(() => new URLSearchParams(getLocation().split('?')[1]).get('q') ?? '')
   const [draft, setDraft] = useState('')
-  const [dataByEmail, setDataByEmail] = useState<Record<string, ReaderData>>({ [demoCredentials.email]: demoReader })
+  const [dataByEmail, setDataByEmail] = useState<Record<string, ReaderData>>({ [demoReaderEmail]: demoReader })
   const [financeByEmail, setFinanceByEmail] = useState<Record<string, FinanceAccount>>(() => {
     const subscribed = new Date(Date.now() - 5 * 86_400_000)
     return { 'demo-borrower': changePlan(emptyFinance, 'reader', 'upgrade', dateKey(subscribed), subscribed) }
@@ -241,9 +245,9 @@ export default function App() {
   const [listingViews, setListingViews] = useState<Record<string, number>>({})
   const [draftRefresh, setDraftRefresh] = useState(0)
   const [conciergeHistory, setConciergeHistory] = useState<Record<string, ConciergeTurn[]>>({})
-  const readerKey = reader?.email ?? ''
-  const eligibleForAdmin = !reader || reader.email === demoCredentials.email
-  const adminPrincipal = eligibleForAdmin && adminSession ? demoOperator : null
+  const readerKey = reader?.id ?? ''
+  const eligibleForAdmin = Boolean(reader?.roles.includes('admin'))
+  const adminPrincipal = eligibleForAdmin && adminSession && reader ? { ...demoOperator, id: reader.id, label: reader.profile?.name ?? reader.email } : null
   const finance = financeByEmail[readerKey] ?? emptyFinance
   const readerPlus = hasPlan(finance, 'reader', today)
   const lenderPro = hasPlan(finance, 'lender', today)
@@ -258,20 +262,47 @@ export default function App() {
   const setSession = (nextReader: Reader | null) => {
     if (nextReader?.profile) {
       const profile = nextReader.profile
-      const firstProfile = !communityIds.current[nextReader.email]
-      const id = communityIds.current[nextReader.email] ?? crypto.randomUUID()
-      communityIds.current[nextReader.email] = id
+      const firstProfile = !communityIds.current[nextReader.id]
+      const id = nextReader.id
+      communityIds.current[nextReader.id] = id
       updateCommunity(id, { kind: 'profile', person: { id, name: profile.name, campus: profile.institution || profile.city, bio: profile.interests, interests: profile.categories, tint: '#e8e2cf', photo: profile.photo || undefined } })
       if (firstProfile) communications.publishNotice(id, { id: 'reader-membership', category: 'Subscriptions', title: 'Your Free plan is active', text: 'Browse, borrow, lend, and join reading clubs. Optional upgrades use simulated billing only.', href: href(membershipPath), at: new Date().toISOString() })
     }
     if (nextReader && !reader) setDataByEmail(previous => {
       const guest = previous['']
       if (!guest?.saved.length) return previous
-      const target = previous[nextReader.email] ?? emptyReader
-      return { ...previous, '': emptyReader, [nextReader.email]: { ...target, saved: [...new Set([...target.saved, ...guest.saved])] } }
+      const target = previous[nextReader.id] ?? emptyReader
+      return { ...previous, '': emptyReader, [nextReader.id]: { ...target, saved: [...new Set([...target.saved, ...guest.saved])] } }
     })
     setReader(nextReader)
   }
+  useEffect(() => {
+    let active = true
+    void authService.restoreSession().then(restored => {
+      if (active) { setSession(restored); setSessionCheck('ready') }
+    }).catch(() => { if (active) setSessionCheck('failed') })
+    return () => { active = false }
+  }, [sessionAttempt])
+  useEffect(() => {
+    if (!readerKey) return
+    let active = true
+    let pending = false
+    const check = async () => {
+      if (pending) return
+      pending = true
+      try {
+        const restored = await authService.restoreSession()
+        if (!active) return
+        if (restored?.id !== readerKey) { setReader(null); setAdminSession(false); return }
+        setReader(current => current?.id === readerKey ? { ...current, email: restored.email, roles: restored.roles } : current)
+      } catch {
+        if (active) setReader(current => current?.id === readerKey ? { ...current, roles: ['reader'] } : current)
+      } finally { pending = false }
+    }
+    window.addEventListener('focus', check)
+    const timer = window.setInterval(check, 60_000)
+    return () => { active = false; window.removeEventListener('focus', check); window.clearInterval(timer) }
+  }, [readerKey])
   const [recentSearches, setRecentSearches] = useState<string[]>([])
   const [recentViews, setRecentViews] = useState<Book[]>([])
   const [preview, setPreview] = useState<{ book: Book; startIn3D?: boolean } | null>(null)
@@ -328,11 +359,12 @@ export default function App() {
     event.preventDefault(); searchBooks(draft)
   }
   const signOut = async () => {
-    await authService.signOut()
+    try { await authService.signOut() }
+    catch { setToast('Could not sign out. Try again.'); return }
     setAdminSession(false); setReader(null); setRecentSearches([]); setRecentViews([]); setMenu(null); setToast('You’ve signed out.'); navigate('/')
   }
   const savedBooks = catalog.list().filter(book => saved.has(book.id))
-  const myListings = listings.filter(item => item.email === reader?.email).map(item => item.book)
+  const myListings = listings.filter(item => item.email === reader?.id).map(item => item.book)
   const updateFinance = (update: (current: FinanceAccount) => FinanceAccount, notice?: { title: string; text: string; category: 'Payments' | 'Subscriptions'; path: string }) => {
     if (!reader?.profile || !readerKey) return 'Sign in with a reader profile to continue.'
     try {
@@ -387,7 +419,7 @@ export default function App() {
     const today = dateKey(new Date())
     const current = decorateOverdue(rentalStore.current, today)
     const rental = current.find(item => item.id === id)
-    if (!reader?.profile || !rental || !rentalRoles(rental, reader.email).includes(role)) return 'This rental action is not available to your account.'
+    if (!reader?.profile || !rental || !rentalRoles(rental, reader.id).includes(role)) return 'This rental action is not available to your account.'
     try { const updated = transition(rental, command, role, current, today); updateRentals(current.map(item => item.id === rental.id ? updated : item)); return undefined }
     catch (error) { if (current !== rentalStore.current) updateRentals(current); return error instanceof Error ? error.message : 'This action could not be completed.' }
   }
@@ -430,14 +462,10 @@ export default function App() {
     const at = new Date().toISOString()
     switch (command.kind) {
       case 'user.status': {
-        const account = mockAccountAdministration.list().find(item => item.email === command.id)
         const person = communityStore.current.people.find(item => item.id === command.id)
-        if (!account && !person) return 'Reader no longer exists.'
-        if ((account?.suspended ?? suspendedPeers.includes(command.id)) === command.suspended) return 'This reader already has that status.'
-        if (account) {
-          mockAccountAdministration.suspend(command.id, command.suspended)
-          if (command.suspended && readerKey === command.id) { void authService.signOut(); setReader(null) }
-        } else setSuspendedPeers(previous => command.suspended ? [...previous, command.id] : previous.filter(id => id !== command.id))
+        if (!person) return 'Reader no longer exists.'
+        if (suspendedPeers.includes(command.id) === command.suspended) return 'This reader already has that status.'
+        setSuspendedPeers(previous => command.suspended ? [...previous, command.id] : previous.filter(id => id !== command.id))
         break
       }
       case 'listing.remove': {
@@ -468,7 +496,7 @@ export default function App() {
         break
       case 'config.update':
         if (adminConfig[command.id] === command.enabled) return 'That setting is already applied.'
-        if (command.id === 'registrationOpen') mockAccountAdministration.registration(command.enabled)
+        if (command.id === 'registrationOpen') return 'Manage Cognito registration through authorized AWS administration.'
         setAdminConfig(previous => ({ ...previous, [command.id]: command.enabled }))
         break
     }
@@ -517,7 +545,7 @@ export default function App() {
     return matches.find(r => r.id === thread.rentalId) ?? matches[0]
   }
   const openThread = (thread: Omit<Thread, 'messages' | 'at'>) => {
-    if (thread.kind === 'direct' && !realtime.threads.some(existing => existing.id === thread.id) && thread.peers.some(id => suspendedPeers.includes(id) || mockAccountAdministration.list().some(item => item.suspended && readerId(item.email) === id))) return 'New private contact is paused for this demo reader.'
+    if (thread.kind === 'direct' && !realtime.threads.some(existing => existing.id === thread.id) && thread.peers.some(id => suspendedPeers.includes(id))) return 'New private contact is paused for this demo reader.'
     const issue = sendChat({ action: 'thread.open', thread })
     if (!issue) navigate(chatHref(thread.id).slice(1))
     return issue
@@ -612,12 +640,18 @@ export default function App() {
   const detail = path.startsWith('/books/') ? catalogBooks.find(book => listingPath(book) === path) : undefined
   const heroBook = catalogBooks.find(book => book.id === 'midnight') ?? catalogBooks[0]
   const featuredBooks = ['money', 'midnight', 'habits', 'small'].flatMap(id => catalogBooks.filter(book => book.id === id && !book.paused))
-  const gateAccount = account && ![membershipPath, '/account/bookshelf'].includes(path) && !reader?.profile
-  const listingDraft = path === '/account/listings' && reader?.profile ? loadDraft(reader.email, reader.profile) : null
+  const gateAccount = account && path !== membershipPath && !reader?.profile
+  const listingDraft = path === '/account/listings' && reader?.profile ? loadDraft(reader.id, reader.profile) : null
   const ownVerification = verification.find(v => v.email === readerKey)
+  if ((authPath || isAdmin || gateAccount) && sessionCheck !== 'ready') return <main className={`${wrap} py-9`}>
+    {sessionCheck === 'checking' ? <Skeleton label="Checking your session"/> : <>
+      <ErrorState message="Could not check your session. Try again."/>
+      <Action className="mt-3" onClick={() => { setSessionCheck('checking'); setSessionAttempt(attempt => attempt + 1) }}>Retry</Action>
+    </>}
+  </main>
   if (isAdmin) return adminPrincipal ? <AdminWorkspace path={path} initialRecord={params.get('record')} principal={adminPrincipal} leave={() => setAdminSession(false)} execute={executeAdmin}
-    data={{ today, books: catalogBooks, removed: removedListings, rentals, finance: financeByEmail, community, accounts: mockAccountAdministration.list(), profiles: communityIds.current, suspendedPeers, cases, verification, config: adminConfig, audit: adminAudit, listingReports: reports, chatReports: realtime.reports }}/> :
-    <AdminAccess canEnter={eligibleForAdmin} enter={() => {
+    data={{ today, books: catalogBooks, removed: removedListings, rentals, finance: financeByEmail, community, accounts: [], profiles: communityIds.current, suspendedPeers, cases, verification, config: adminConfig, audit: adminAudit, listingReports: reports, chatReports: realtime.reports }}/> :
+    <AdminAccess canEnter={eligibleForAdmin} signInHref={!reader ? withNext('/signin', location) : undefined} enter={() => {
       if (!eligibleForAdmin) return
       setAdminSession(true)
       setAdminAudit(previous => [{ id: `audit-${crypto.randomUUID().slice(0, 8)}`, actor: demoOperator.label, action: 'Opened demo administration', target: 'Session sandbox', reason: 'Started an explicit demo operator session.', at: new Date().toISOString() }, ...previous])
@@ -647,17 +681,17 @@ export default function App() {
             const name = lenderName(detail)
             try {
               const day = dateKey(new Date())
-              const rental = createRental(rentalStore.current, detail, quote, reader.email, reader.profile.name, owner, name === unavailable ? 'BookLoop demo lender' : name, day, ratesFor(detail, day))
+              const rental = createRental(rentalStore.current, detail, quote, reader.id, reader.profile.name, owner, name === unavailable ? 'BookLoop demo lender' : name, day, ratesFor(detail, day))
               updateRentals([rental, ...rentalStore.current]); setToast('Rental request saved in this session.'); navigate(rentalHref(rental.id, 'borrower').slice(1))
             } catch (error) { return error instanceof Error ? error.message : 'Unable to request this rental.' }
           }}/> :
-        authPath ? <AuthPages key={location} path={authPath} reader={reader} next={next} resetComplete={params.get('reset') === 'success'} navigate={navigate} onSession={setSession}/> :
+        authPath ? <AuthPages key={location} path={authPath} reader={reader} next={next} resetComplete={params.get('reset') === 'success'} emailVerified={params.get('verified') === 'success'} navigate={navigate} onSession={setSession}/> :
         communityRoute ? <CommunityHub key={location} social={social} path={path} query={params.get('q') ?? ''} campus={reader?.profile?.institution ?? ''}/> :
         path === membershipPath && !reader?.profile ? <div className={`${wrap} py-9 sm:py-12`}><MembershipWorkspace account={emptyFinance} today={today} email="" profileReady={false} signedIn={Boolean(reader)} onAction={managePlan}/></div> :
         gateAccount ? <div className={`${wrap} py-9`}><PageTitle label={account.label} description={account.description} tag="Reader workspace"/><div className="mt-5"><Empty title={reader ? 'Complete your reader profile' : 'Sign in to your BookLoop account'}>
           <p>One account lets you borrow books and lend from your own shelf.</p><div className="mt-3 flex flex-wrap justify-center gap-2"><ActionLink variant="primary" href={withNext(reader ? '/onboarding' : '/signin', location)}>{reader ? 'Set up profile' : 'Sign In'} <ArrowRight size={17}/></ActionLink>{!reader && <ActionLink variant="secondary" href={withNext('/signup', location)}>Get Started</ActionLink>}</div>
         </Empty></div></div> :
-        path === listPath && reader?.profile ? <ListingForm key={reader.email} profile={reader.profile} email={reader.email} inventory={catalogBooks} lenderBps={accountRates(emptyFinance, finance, today).lenderBps} onPublish={book => { publishCopies([book]); navigate('/account/listings') }}/> :
+        path === listPath && reader?.profile ? <ListingForm key={reader.id} profile={reader.profile} email={reader.id} inventory={catalogBooks} lenderBps={accountRates(emptyFinance, finance, today).lenderBps} onPublish={book => { publishCopies([book]); navigate('/account/listings') }}/> :
         account ? <Workspace path={path} reader={reader} counts={{ '/account/notifications': unread, '/account/messages': unreadMessages }}>{!['/account', '/account/trust', '/account/disputes'].includes(path) && !financePaths.includes(path) && <PageTitle label={account.label} description={account.description} tag="Reader workspace"/>}
           {path === '/account' && reader?.profile ? <ReaderDashboard profile={reader.profile} email={reader.email} summary={summary} read={prefs.read} books={recommended} actions={actions} notices={notices} timeline={timeline} onRead={markRead} plus={readerPlus}/> :
             path === '/account/bookshelf' ? <Bookshelf key={readerKey} tab={params.get('tab')} entries={data.reading} goal={data.goal} wishlist={savedBooks} owned={myListings} catalogBooks={catalogBooks} actions={actions} signedIn={Boolean(reader?.profile)} clearWishlist={() => setConfirm(true)} plus={readerPlus}
@@ -670,13 +704,13 @@ export default function App() {
                 if (!lenderPro || !myListings.some(book => book.id === id && (finance.promoted.includes(id) || (!book.paused && book.availability === 'Available')))) return 'Only available listings can be promoted.'
                 return updateFinance(state => ({ ...state, promoted: state.promoted.includes(id) ? state.promoted.filter(item => item !== id) : [...state.promoted, id] }))
               }} onDiscard={() => {
-              try { localStorage.removeItem(draftKey(reader.email)); setDraftRefresh(n => n + 1); setToast('Draft discarded.') } catch { setToast('Could not remove the draft from this device.') }
+              try { localStorage.removeItem(draftKey(reader.id)); setDraftRefresh(n => n + 1); setToast('Draft discarded.') } catch { setToast('Could not remove the draft from this device.') }
             }}/> :
-            path === '/account/rentals' && reader ? <RentalWorkspace rentals={rentals} email={reader.email} id={params.get('id')} view={rentalView} tab={params.get('tab')} onCommand={actOnRental} onMessage={id => startChat('rental', id)}/> :
+            path === '/account/rentals' && reader ? <RentalWorkspace rentals={rentals} email={reader.id} id={params.get('id')} view={rentalView} tab={params.get('tab')} onCommand={actOnRental} onMessage={id => startChat('rental', id)}/> :
             path === '/account/trust' && reader?.profile ? <TrustWorkspace key={readerKey} name={reader.profile.name} email={readerKey} rentals={rentals} community={community} viewer={communityViewer} verification={ownVerification} verify={() => setVerification(state => state.some(v => v.email === readerKey && v.status !== 'Declined') ? state : [{ id: `verify-${crypto.randomUUID().slice(0, 8)}`, email: readerKey, at: new Date().toISOString(), status: 'Pending' }, ...state])} safety={safetySettings}
               reportCounts={{ cases: myCases.filter(item => !terminalCase(item)).length, readers: realtime.reports.filter(item => item.by === communityViewer).length, posts: community.reports.filter(item => item.from === communityViewer).length }}/> :
             path === '/account/disputes' && reader ? <DisputeCenter key={`${readerKey}:${location}`} cases={myCases} rentals={myRentals} email={readerKey} rentalRef={params.get('rental')} selectedId={params.get('case') ?? myCases.find(item => item.rentalId === params.get('rental'))?.id ?? null} file={submitDispute} update={updateDispute}/> :
-            path === '/account/impact' && reader ? <Impact summary={summary} email={reader.email} circles={circles}/> :
+            path === '/account/impact' && reader ? <Impact summary={summary} email={reader.id} circles={circles}/> :
             path === '/account/earnings' && reader ? <Earnings key={readerKey} rentals={rentals} account={finance} email={readerKey} today={today}
               onRequest={() => updateFinance(state => requestPayout(state, rentalStore.current, readerKey), { title: 'Mock payout requested', text: 'The amount is reserved from your available balance. No real transfer was initiated.', category: 'Payments', path: '/account/earnings' })}
               onComplete={id => updateFinance(state => completePayout(state, id), { title: 'Mock payout completed', text: 'The payout is recorded in your sandbox history. No real funds moved.', category: 'Payments', path: '/account/earnings' })}/> :
@@ -698,7 +732,7 @@ export default function App() {
       <div className="flex flex-wrap gap-2 sm:flex-nowrap"><input autoFocus id="search-books" type="search" className={fieldClass} value={draft} onChange={event => setDraft(event.target.value)} placeholder="Try Midnight Library" /><button className={buttonClass.primary} type="submit"><Search size={17}/>Search</button></div>
     </form></Dialog>}
     {(menu === 'account' || menu === 'navigation') && <Dialog drawer title={menu === 'account' ? 'Your account' : 'BookLoop navigation'} onClose={() => setMenu(null)}>
-      {reader && <div className="mb-3 flex items-center gap-3 rounded-md bg-mosswash p-3"><ReaderAvatar reader={reader} key={reader.profile?.photo}/><div className="min-w-0"><p className="truncate text-sm font-semibold text-forest">{reader.profile?.name ?? reader.email}</p><p className="text-sm text-muted">Demo reader account</p></div></div>}
+      {reader && <div className="mb-3 flex items-center gap-3 rounded-md bg-mosswash p-3"><ReaderAvatar reader={reader} key={reader.profile?.photo}/><div className="min-w-0"><p className="truncate text-sm font-semibold text-forest">{reader.profile?.name ?? reader.email}</p><p className="text-sm text-muted">Reader account</p></div></div>}
       <nav aria-label="All BookLoop destinations" className="grid gap-0.5">
         {menu === 'navigation' && publicNav.map(({ path: link, label, url, icon: Icon }) => <ActionLink key={link} variant="quiet" className="justify-start" href={url} aria-current={path === link ? 'page' : undefined} onClick={() => setMenu(null)}><Icon size={17}/>{label}</ActionLink>)}
         {reader ? <>

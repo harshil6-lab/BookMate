@@ -1,6 +1,6 @@
 # BookMate
 
-BookMate is a book rental marketplace prototype. The React frontend uses browser-local demo data and simulated authentication, payments, and messaging. The Phase 3.1 backend exposes a standalone health endpoint.
+BookMate is a book rental marketplace with Amazon Cognito authentication and API Gateway health and identity endpoints. Rentals, payments, messaging, and moderation use browser-local demo data.
 
 ## Local verification
 
@@ -12,6 +12,7 @@ pnpm --version
 pnpm install --frozen-lockfile
 pnpm typecheck
 pnpm test
+pnpm test:auth
 pnpm build
 npm --prefix backend ci
 npm --prefix backend run typecheck
@@ -22,6 +23,19 @@ sam build --template-file infrastructure/template.yaml
 ```
 
 Run `pnpm dev` for the frontend on port 8443 by default. SAM's native esbuild build works without Docker. With Docker running, use `sam local start-api --template .aws-sam/build/template.yaml` and `Invoke-RestMethod http://127.0.0.1:3000/health` for a local HTTP smoke test.
+
+## Cognito frontend configuration
+
+Copy `.env.example` to `.env.local`. Set the following public values from the updated stack outputs and restart Vite.
+
+| Variable | CloudFormation output |
+| --- | --- |
+| `VITE_API_BASE_URL` | `ApiBaseUrl`, including `/dev` for the existing stack |
+| `VITE_AWS_REGION` | `AwsRegion` |
+| `VITE_COGNITO_USER_POOL_ID` | `CognitoUserPoolId` |
+| `VITE_COGNITO_CLIENT_ID` | `CognitoClientId` |
+
+Register with a reachable email address and verify the code before signing in. Amplify Auth manages access, ID, and rotating refresh tokens in tab-scoped session storage, which survives a page refresh. Reader profile fields are stored in this browser under the Cognito subject. Missing or invalid auth configuration leaves protected screens gated.
 
 ## Windows tools
 
@@ -93,6 +107,18 @@ sam deploy --template-file .aws-sam/build/template.yaml --stack-name bookmate-de
 if ($LASTEXITCODE) { throw 'SAM deploy failed.' }
 $healthUrl = aws cloudformation describe-stacks --stack-name bookmate-dev --profile bookmate --region $region --query "Stacks[0].Outputs[?OutputKey=='HealthUrl'].OutputValue | [0]" --output text
 Invoke-RestMethod -Uri $healthUrl
+aws cloudformation describe-stacks --stack-name bookmate-dev --profile bookmate --region $region --query "Stacks[0].Outputs" --output table
+```
+
+Confirm the change set keeps the existing HTTP API and health Lambda and adds the Cognito resources. Cognito’s default email delivery is suitable for development and subject to service quotas. Use an authorized AWS operator to assign `Admin` to an already verified user. Public registration grants reader capabilities, including borrowing and lending. The optional `Reader` group is available for explicitly managed membership.
+
+```powershell
+$pool = aws cloudformation describe-stacks --stack-name bookmate-dev --region $region --profile bookmate --query "Stacks[0].Outputs[?OutputKey=='CognitoUserPoolId'].OutputValue | [0]" --output text
+aws cognito-idp admin-add-user-to-group --user-pool-id $pool --username '<verified-user-email>' --group-name Admin --region $region --profile bookmate
+```
+
+Sign out and back in after changing group membership to receive a new access token. The Cognito pool is retained and has deletion protection. [Cognito group administration](https://docs.aws.amazon.com/cli/latest/reference/cognito-idp/admin-add-user-to-group.html) · [Amplify session management](https://docs.amplify.aws/javascript/frontend/auth/manage-user-sessions/)
+
 ```
 
 See [architecture](ARCHITECTURE.md), [API contracts](API_CONTRACTS.md), [database scope](DATABASE.md), and [verification status](IMPLEMENTATION_STATUS.md).

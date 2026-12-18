@@ -1,5 +1,22 @@
 # Implementation status
 
+## Cognito authentication
+
+The local implementation adds verified-email signup, recovery, sign-in, logout, token refresh, and restored sessions through Amplify Auth. The existing API gains JWT-protected `GET /me`. The frontend uses the Cognito subject as the account key and uses the role returned by the API to gate the administration sandbox.
+
+| Verification | Result |
+| --- | --- |
+| `pnpm typecheck` and `pnpm build` | Passed. Vite reported bundle-size warnings |
+| `pnpm test` | 34 existing domain tests passed, 0 failed, 0 skipped |
+| `pnpm test:auth` | 4 authentication client tests passed, 0 failed, 0 skipped |
+| `npm --prefix backend run typecheck` | Passed |
+| `npm --prefix backend test` | 8 passed, 0 failed, 0 skipped, including the 4 existing health tests |
+| `sam validate --lint --region ap-south-1 --template-file infrastructure/template.yaml` | Passed |
+| `sam build --template-file infrastructure/template.yaml --build-dir .aws-sam/cognito-build` | Passed for both Lambda bundles |
+| Local Edge smoke test with intercepted Cognito and API responses | Passed signup, resend, verification, reset, sign-in, refresh, reload, admin gating, and sign-out |
+
+Live email delivery, Cognito sign-in, and the deployed API remain to be verified after deployment approval. The CloudFormation skill’s separate cfn-guard compliance layer was unavailable locally. Browser-local onboarding profiles and the marketplace demo services remain local. See the [README](README.md) for the four public configuration variables and deployment commands.
+
 ## Phase 3.1
 
 The TypeScript `GET /health` Lambda and SAM infrastructure are implemented and verified locally. The repository started without the phase architecture, API, database, status, and task documents. The frontend domain suite now runs through the root `pnpm test` script with all existing assertions intact.

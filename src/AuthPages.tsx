@@ -1,6 +1,8 @@
 import { ArrowLeft, ArrowRight, BookOpen, Eye, EyeOff, LoaderCircle, Mail, Upload } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { authService, demoCredentials, emailValid, passwordValid, type Reader, type ReaderProfile } from './authService'
+import { emailValid, type ReaderProfile } from './authService'
+import { authService } from './auth/cognito'
+import { strongPassword, type AuthenticatedReader as Reader } from './auth/identity'
 import { categories, cities } from './catalog'
 import { EditorialPhoto } from './Landing'
 import { Action, ActionLink, Field, pageWidth, routeHref, SectionHeading, withNext } from './publicUi'
@@ -41,7 +43,7 @@ function AuthFrame({ path, children }: { path: AuthPath; children: ReactNode }) 
   </div>
 }
 
-export default function AuthPages({ path, reader, next, resetComplete, navigate, onSession }: { path: AuthPath; reader: Reader | null; next: string; resetComplete: boolean; navigate: (path: string) => void; onSession: (reader: Reader | null) => void }) {
+export default function AuthPages({ path, reader, next, resetComplete, emailVerified, navigate, onSession }: { path: AuthPath; reader: Reader | null; next: string; resetComplete: boolean; emailVerified: boolean; navigate: (path: string) => void; onSession: (reader: Reader | null) => void }) {
   const signIn = path === '/signin'
   const signUp = path === '/signup'
   const forgot = path === '/forgot-password'
@@ -49,7 +51,7 @@ export default function AuthPages({ path, reader, next, resetComplete, navigate,
   const reset = path === '/reset-password'
   const onboarding = path === '/onboarding'
   const kind = verify ? 'verify' : 'reset'
-  const [challenge, setChallenge] = useState(() => authService.getChallenge(kind))
+  const challenge = verify || reset ? authService.getChallenge(kind) : null
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirmation, setConfirmation] = useState('')
@@ -59,7 +61,7 @@ export default function AuthPages({ path, reader, next, resetComplete, navigate,
   const [fields, setFields] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState('')
   const [photoBusy, setPhotoBusy] = useState(false)
-  const [notice, setNotice] = useState(resetComplete ? 'Password updated. Sign in with your new password.' : '')
+  const [notice, setNotice] = useState(resetComplete ? 'Password updated. Sign in with your new password.' : emailVerified ? 'Email verified. Sign in to continue.' : '')
   const mounted = useRef(true)
   const form = useRef<HTMLFormElement>(null)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
@@ -77,7 +79,7 @@ export default function AuthPages({ path, reader, next, resetComplete, navigate,
     const errors: Record<string, string> = {}
     if ((signIn || signUp || forgot) && !emailValid(email)) errors.email = 'Enter a valid email address.'
     if (signIn && !password) errors.password = 'Enter your password.'
-    if ((signUp || reset) && !passwordValid(password)) errors.password = 'Use at least 8 characters, including a letter and a number.'
+    if ((signUp || reset) && !strongPassword(password)) errors.password = 'Use at least 12 characters with uppercase, lowercase, a number and a symbol.'
     if ((signUp || reset) && confirmation !== password) errors.confirmation = 'The passwords don’t match.'
     if ((verify || reset) && !/^\d{6}$/.test(code.trim())) errors.code = 'Enter the six-digit code.'
     if (onboarding) {
@@ -97,6 +99,7 @@ export default function AuthPages({ path, reader, next, resetComplete, navigate,
         const result = await authService.signIn(email, password)
         if (!mounted.current) return
         if (result.status === 'needs-verification') navigate(to('/verify-email'))
+        else if (result.status === 'needs-reset') navigate(to('/reset-password'))
         else finish(result.reader)
       } else if (signUp) {
         await authService.signUp(email, password)
@@ -105,8 +108,8 @@ export default function AuthPages({ path, reader, next, resetComplete, navigate,
         await authService.requestReset(email)
         if (mounted.current) navigate(to('/reset-password'))
       } else if (verify) {
-        const user = await authService.verifyEmail(code)
-        if (mounted.current) finish(user)
+        await authService.verifyEmail(code)
+        if (mounted.current) navigate(`${to('/signin')}&verified=success`)
       } else if (reset) {
         await authService.resetPassword(code, password)
         if (!mounted.current) return
@@ -114,7 +117,7 @@ export default function AuthPages({ path, reader, next, resetComplete, navigate,
         onSession(null)
         navigate(`${to('/signin')}&reset=success`)
       } else if (onboarding && reader) {
-        const user = await authService.saveProfile(reader.email, { ...profile, name: profile.name.trim(), city: profile.city.trim(), interests: profile.interests.trim(), institution: profile.institution.trim() })
+        const user = await authService.saveProfile(reader.id, { ...profile, name: profile.name.trim(), city: profile.city.trim(), interests: profile.interests.trim(), institution: profile.institution.trim() })
         if (mounted.current) { onSession(user); navigate(next) }
       }
     })
@@ -134,17 +137,18 @@ export default function AuthPages({ path, reader, next, resetComplete, navigate,
   }
   const submitLabel = signIn ? 'Sign in' : signUp ? 'Create account' : forgot ? 'Request reset code' : reset ? 'Reset password' : verify ? 'Verify email' : 'Save profile'
   return <AuthFrame path={path}>
-    {(verify || reset) && !challenge ? <div className="space-y-4"><ErrorState message={verify ? 'There’s no pending verification in this session.' : 'There’s no pending password reset in this session.'}/><ActionLink variant="primary" href={withNext(verify ? '/signin' : '/forgot-password', next)}>{verify ? 'Go to sign in' : 'Request a reset code'}</ActionLink></div> :
+    {(signIn || signUp) && reader ? <Action variant="primary" onClick={() => finish(reader)}>Continue to your account <ArrowRight size={16}/></Action> :
+    (verify || reset) && !challenge ? <div className="space-y-4"><ErrorState message={verify ? 'There’s no pending verification in this session.' : 'There’s no pending password reset in this session.'}/><ActionLink variant="primary" href={withNext(verify ? '/signin' : '/forgot-password', next)}>{verify ? 'Go to sign in' : 'Request a reset code'}</ActionLink></div> :
     onboarding && !reader ? <div className="space-y-4"><p className="text-sm text-muted">Sign in or create an account to complete your profile.</p><ActionLink variant="primary" href={withNext('/signin', next)}>Sign in <ArrowRight size={16}/></ActionLink></div> :
     <form ref={form} className="space-y-4" noValidate onSubmit={submit} aria-busy={Boolean(busy) || photoBusy}>
       {error && <ErrorState message={error}/>}
       {notice && <p role="status" className="rounded-md bg-mosswash p-3 text-sm font-medium text-forest">{notice}</p>}
       {(signIn || signUp || forgot) && <Field id="email" label="Email address" type="email" autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} error={fields.email} placeholder="you@example.com" required/>}
       {(verify || reset) && <div className="space-y-4 rounded-md bg-mosswash p-3 sm:p-4">
-        <div className="flex items-start gap-2.5 text-sm leading-relaxed text-forest"><Mail size={19} className="mt-0.5 shrink-0"/><div><strong className="block">Mock email delivery</strong><p className="break-all">{challenge?.email}</p>{challenge?.code ? <p>Your demo code is <strong className="tracking-wider">{challenge.code}</strong>. No email was sent.</p> : <p>No code is shown here for that address. Use an account created in this session or the demo reader account.</p>}</div></div>
+        <div className="flex items-start gap-2.5 text-sm leading-relaxed text-forest"><Mail size={19} className="mt-0.5 shrink-0"/><div><strong className="block">Check your email</strong><p className="break-all">{challenge?.email}</p><p>{verify ? 'Enter the code from your email or request a new one below.' : 'If this address can receive a reset code, look for it in your inbox or spam folder.'}</p></div></div>
         <Field id="code" label="Verification code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={event => setCode(event.target.value)} error={fields.code} required/>
       </div>}
-      {(signIn || signUp || reset) && <PasswordField id="password" label={reset ? 'New password' : 'Password'} current={signIn} value={password} onChange={setPassword} error={fields.password} hint={signIn ? undefined : 'At least 8 characters, including a letter and a number.'}/>}
+      {(signIn || signUp || reset) && <PasswordField id="password" label={reset ? 'New password' : 'Password'} current={signIn} value={password} onChange={setPassword} error={fields.password} hint={signIn ? undefined : 'At least 12 characters with uppercase, lowercase, a number and a symbol.'}/>}
       {(signUp || reset) && <PasswordField id="confirmation" label="Confirm password" value={confirmation} onChange={setConfirmation} error={fields.confirmation}/>}
       {signIn && <div className="flex justify-end"><ActionLink href={withNext('/forgot-password', next)}>Forgot password?</ActionLink></div>}
       {onboarding && <>
@@ -165,13 +169,10 @@ export default function AuthPages({ path, reader, next, resetComplete, navigate,
         </fieldset>
       </>}
       <Action type="submit" disabled={Boolean(busy) || photoBusy} className="w-full">{busy ? <><LoaderCircle size={18} className="motion-safe:animate-spin"/>{busy}</> : <>{submitLabel}<ArrowRight size={17}/></>}</Action>
-      {verify && <Action variant="quiet" disabled={Boolean(busy)} onClick={() => void run('Resending…', async () => { await authService.resendVerification(); if (mounted.current) { setChallenge(authService.getChallenge('verify')); setCode(''); setNotice('A new demo verification code is ready.') } })}>Resend verification code</Action>}
+      {verify && <Action variant="quiet" disabled={Boolean(busy)} onClick={() => void run('Resending…', async () => { await authService.resendVerification(); if (mounted.current) { setCode(''); setNotice('A new verification code was sent.') } })}>Resend verification code</Action>}
     </form>}
-    {signIn && <div className="mt-5 border-t border-rule pt-3"><p className="text-sm text-muted">New to BookLoop? <ActionLink href={withNext('/signup', next)}>Create an account</ActionLink></p><Action variant="secondary" disabled={Boolean(busy)} onClick={() => void run('Signing in…', async () => {
-      const result = await authService.signIn(demoCredentials.email, demoCredentials.password)
-      if (mounted.current && result.status === 'signed-in') finish(result.reader)
-    })}>Try the demo reader account</Action></div>}
+    {signIn && <div className="mt-5 border-t border-rule pt-3"><p className="text-sm text-muted">New to BookLoop? <ActionLink href={withNext('/signup', next)}>Create an account</ActionLink></p></div>}
     {(signUp || forgot || reset || verify) && <p className="mt-3 text-sm text-muted">{signUp ? 'Already have an account? ' : ''}<ActionLink href={withNext(reset ? '/forgot-password' : '/signin', next)}>{reset ? 'Request a different reset code' : 'Back to sign in'}</ActionLink></p>}
-    <p className="mt-5 text-sm leading-relaxed text-muted">Demo only. Use sample details. Accounts and profile information are cleared when you reload the page.</p>
+    {onboarding && <p className="mt-5 text-sm leading-relaxed text-muted">Your reading profile is saved in this browser.</p>}
   </AuthFrame>
 }
