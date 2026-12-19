@@ -123,7 +123,7 @@ export default function BookDetails({ book, books, saved, toggleSaved, signInPat
         <h1 className="mt-1 font-editorial text-4xl leading-[1.08] font-semibold tracking-tight text-forest [overflow-wrap:anywhere] xl:text-5xl">{book.title}</h1>
         {subtitle && <p className={`mt-2 ${body}`}>{subtitle}</p>}
         <p className="mt-2 text-base font-semibold text-ink">By {book.author}</p>
-        <div className="mt-3 flex flex-wrap items-center gap-2"><Badge>{book.paused ? 'Paused' : book.availability}</Badge><Badge>{book.binding}</Badge>{book.condition !== 'Not specified' && <Badge>{book.condition} condition</Badge>}</div>
+        <div className="mt-3 flex flex-wrap items-center gap-2"><Badge>{book.listingStatus === 'draft' ? 'Private draft' : book.listingStatus === 'reserved' ? 'Reserved' : book.paused ? 'Paused' : book.availability}</Badge>{book.binding && <Badge>{book.binding}</Badge>}{book.condition !== 'Not specified' && <Badge>{book.condition} condition</Badge>}</div>
         <p className={`mt-2 flex items-center gap-1.5 ${body}`}><MapPin size={16} className="shrink-0"/>{book.area === book.city ? book.city : `${book.area}, ${book.city}`}</p>
       </header>
       <aside id="rental-summary" aria-label="Rental summary" className={`${panel} order-3 scroll-m-4 md:sticky md:top-4 md:mt-5`}>

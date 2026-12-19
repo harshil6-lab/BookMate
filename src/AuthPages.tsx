@@ -57,6 +57,7 @@ export default function AuthPages({ path, reader, next, resetComplete, emailVeri
   const [confirmation, setConfirmation] = useState('')
   const [code, setCode] = useState('')
   const [profile, setProfile] = useState(() => reader?.profile ?? blankProfile)
+  const [initialProfile] = useState(() => ({ version: reader?.profileVersion ?? 1, photo: reader?.profile?.photo ?? '' }))
   const [error, setError] = useState('')
   const [fields, setFields] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState('')
@@ -117,7 +118,7 @@ export default function AuthPages({ path, reader, next, resetComplete, emailVeri
         onSession(null)
         navigate(`${to('/signin')}&reset=success`)
       } else if (onboarding && reader) {
-        const user = await authService.saveProfile(reader.id, { ...profile, name: profile.name.trim(), city: profile.city.trim(), interests: profile.interests.trim(), institution: profile.institution.trim() })
+        const user = await authService.saveProfile(reader.id, { ...profile, name: profile.name.trim(), city: profile.city.trim(), interests: profile.interests.trim(), institution: profile.institution.trim() }, initialProfile.version, initialProfile.photo)
         if (mounted.current) { onSession(user); navigate(next) }
       }
     })
@@ -173,6 +174,5 @@ export default function AuthPages({ path, reader, next, resetComplete, emailVeri
     </form>}
     {signIn && <div className="mt-5 border-t border-rule pt-3"><p className="text-sm text-muted">New to BookLoop? <ActionLink href={withNext('/signup', next)}>Create an account</ActionLink></p></div>}
     {(signUp || forgot || reset || verify) && <p className="mt-3 text-sm text-muted">{signUp ? 'Already have an account? ' : ''}<ActionLink href={withNext(reset ? '/forgot-password' : '/signin', next)}>{reset ? 'Request a different reset code' : 'Back to sign in'}</ActionLink></p>}
-    {onboarding && <p className="mt-5 text-sm leading-relaxed text-muted">Your reading profile is saved in this browser.</p>}
   </AuthFrame>
 }

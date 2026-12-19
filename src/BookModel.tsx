@@ -2,12 +2,17 @@ import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import type { Book } from './catalog'
 import { CoverFallback } from './ui'
+import { getMedia } from './listingDetails'
+import { DetailPhoto } from './InspectionViewer'
 
 export default function BookModel({ book }: { book: Book }) {
   const host = useRef<HTMLDivElement>(null)
-  const renderAngle = useRef<((angle: number) => void) | null>(null)
+  const renderPose = useRef<((angle: number, zoom: number) => void) | null>(null)
+  const drag = useRef<number | null>(null)
   const [angle, setAngle] = useState(-24)
+  const [zoom, setZoom] = useState(1)
   const [unavailable, setUnavailable] = useState(false)
+  const media = getMedia(book)
 
   useEffect(() => {
     const element = host.current
@@ -43,13 +48,38 @@ export default function BookModel({ book }: { book: Book }) {
     const cover = new THREE.MeshStandardMaterial({ color: book.cover, roughness: 0.8 })
     const pages = new THREE.MeshStandardMaterial({ color: '#eee1c9', roughness: 1 })
     const front = new THREE.MeshStandardMaterial({ map: texture, color: texture ? '#ffffff' : book.cover, roughness: 0.8 })
-    const geometry = new THREE.BoxGeometry(1.42, 2.03, 0.24)
-    const model = new THREE.Mesh(geometry, [pages, cover, pages, pages, front, cover])
+    const spine = cover.clone()
+    const back = cover.clone()
+    const edges = pages.clone()
+    const dimensions = book.dimensions
+    const geometry = dimensions
+      ? new THREE.BoxGeometry(2.03 * Math.min(1.6, dimensions.widthCm / dimensions.heightCm), 2.03, 2.03 * Math.min(.7, dimensions.depthCm / dimensions.heightCm))
+      : new THREE.BoxGeometry(1.42, 2.03, 0.24)
+    const model = new THREE.Mesh(geometry, [edges, spine, pages, pages, front, back])
     model.rotation.x = 0.14
     const light = new THREE.DirectionalLight('#fff1d7', 2.2)
     light.position.set(3, 4, 5)
     scene.add(model, light, new THREE.AmbientLight('#ffffff', 1.5))
-    renderAngle.current = value => { model.rotation.y = THREE.MathUtils.degToRad(value); renderer.render(scene, camera) }
+    const render = () => renderer.render(scene, camera)
+    renderPose.current = (value, magnification) => {
+      model.rotation.y = THREE.MathUtils.degToRad(value)
+      camera.zoom = magnification
+      camera.updateProjectionMatrix()
+      render()
+    }
+    const loader = new THREE.TextureLoader()
+    const maps: THREE.Texture[] = []
+    let disposed = false
+    for (const [src, material] of [[media?.front, front], [media?.back, back], [media?.spine, spine], [media?.edges, edges]] as const) {
+      if (!src) continue
+      maps.push(loader.load(src, image => {
+        if (disposed) return
+        image.colorSpace = THREE.SRGBColorSpace; material.map = image; material.color.set('#ffffff')
+        material.needsUpdate = true; render()
+      }, undefined, () => { /* keep the illustration when a photo is unavailable */ }))
+    }
+    const lost = (event: Event) => { event.preventDefault(); setUnavailable(true) }
+    renderer.domElement.addEventListener('webglcontextlost', lost)
     const resize = () => {
       const { clientWidth: width, clientHeight: height } = element
       if (!width || !height) return
@@ -59,14 +89,28 @@ export default function BookModel({ book }: { book: Book }) {
     const observer = new ResizeObserver(resize)
     observer.observe(element); resize()
     return () => {
-      observer.disconnect(); renderAngle.current = null; geometry.dispose()
-      cover.dispose(); pages.dispose(); front.dispose(); texture?.dispose(); renderer.dispose(); renderer.domElement.remove()
+      disposed = true
+      observer.disconnect(); renderPose.current = null; geometry.dispose()
+      renderer.domElement.removeEventListener('webglcontextlost', lost)
+      for (const material of [cover, pages, front, spine, back, edges]) material.dispose()
+      for (const map of maps) map.dispose()
+      texture?.dispose(); renderer.dispose(); renderer.domElement.remove()
     }
-  }, [book])
+  }, [book, media, unavailable])
 
-  useEffect(() => { renderAngle.current?.(angle) }, [angle, book])
+  useEffect(() => { renderPose.current?.(angle, zoom) }, [angle, zoom, book])
 
-  if (unavailable) return <div className="text-center"><div className="grid h-50 place-items-center rounded-md" style={{ backgroundColor: book.tint }}><CoverFallback title={book.title} /></div><p className="mt-2 text-sm text-muted">3D is unavailable on this device.</p></div>
-  return <div><div ref={host} className="h-54 overflow-hidden rounded-md" style={{ backgroundColor: book.tint }} />
-    <label className="mt-2 flex min-h-11 items-center gap-3 text-sm font-medium text-forest">Rotate book<input className="h-11 min-w-0 flex-1 accent-forest" type="range" min={-180} max={180} value={angle} onChange={event => setAngle(Number(event.target.value))} /></label></div>
+  return <div>{unavailable
+    ? <div className="text-center"><div className="grid h-50 place-items-center overflow-hidden rounded-md" style={{ backgroundColor: book.tint }}>{media?.front ? <DetailPhoto src={media.front} label="Front cover" className="size-full object-contain"/> : <CoverFallback title={book.title}/>}</div><p className="mt-2 text-sm text-muted">3D is unavailable on this device.</p></div>
+    : <><div ref={host} className="h-54 touch-pan-y overflow-hidden rounded-md" style={{ backgroundColor: book.tint }}
+        onPointerDown={event => { if (event.button === 0 && event.isPrimary) { drag.current = event.clientX; event.currentTarget.setPointerCapture(event.pointerId) } }}
+        onPointerMove={event => { if (drag.current !== null && event.isPrimary) { const delta = event.clientX - drag.current; drag.current = event.clientX; setAngle(value => ((value + delta * .7 + 540) % 360) - 180) } }}
+        onLostPointerCapture={() => { drag.current = null }}/>
+      <label className="mt-2 flex min-h-11 items-center gap-3 text-sm font-medium text-forest">Rotate book<input className="h-11 min-w-0 flex-1 accent-forest" type="range" min={-180} max={180} value={angle} onChange={event => setAngle(Number(event.target.value))}/></label>
+      <label className="flex min-h-11 items-center gap-3 text-sm font-medium text-forest">Zoom<input className="h-11 min-w-0 flex-1 accent-forest" type="range" min={.65} max={1.65} step={.05} value={zoom} onChange={event => setZoom(Number(event.target.value))}/></label>
+      <button className="min-h-11 text-sm font-semibold text-forest underline" type="button" onClick={() => { setAngle(-24); setZoom(1) }}>Reset view</button></>}
+    {!!media?.photos?.length && <details open={unavailable} className="mt-2"><summary className="min-h-11 cursor-pointer font-semibold text-forest">Book photographs</summary>
+      <div className="grid grid-cols-2 gap-2">{media.photos.map(photo => <figure key={photo.label}><DetailPhoto src={photo.src} label={photo.label} className="aspect-square w-full rounded object-contain"/><figcaption className="text-sm text-muted">{photo.label}</figcaption></figure>)}</div>
+    </details>}
+  </div>
 }

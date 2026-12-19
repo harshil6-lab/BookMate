@@ -1,6 +1,6 @@
 # BookMate
 
-BookMate is a book rental marketplace with Amazon Cognito authentication and API Gateway health and identity endpoints. Rentals, payments, messaging, and moderation use browser-local demo data.
+BookMate is a book rental marketplace with Cognito authentication, DynamoDB-backed profiles, listings and wishlists, and private S3 book photographs. Rentals, payments, messaging and moderation use browser-local demo data.
 
 ## Local verification
 
@@ -35,7 +35,13 @@ Copy `.env.example` to `.env.local`. Set the following public values from the up
 | `VITE_COGNITO_USER_POOL_ID` | `CognitoUserPoolId` |
 | `VITE_COGNITO_CLIENT_ID` | `CognitoClientId` |
 
-Register with a reachable email address and verify the code before signing in. Amplify Auth manages access, ID, and rotating refresh tokens in tab-scoped session storage, which survives a page refresh. Reader profile fields are stored in this browser under the Cognito subject. Missing or invalid auth configuration leaves protected screens gated.
+Register with a reachable email address and verify the code before signing in. Amplify Auth uses tab-scoped session storage, which survives a page refresh. Profile fields persist in DynamoDB under the Cognito subject. Complete onboarding again if your previous profile existed only in this browser. The updated frontend requires the Phase 3.5 API.
+
+SAM supplies table and bucket configuration to Lambda. The `AllowedOrigins` parameter configures API Gateway and S3 CORS. Set it to the exact browser origins that will use the API and image bucket.
+
+### Optional development inventory
+
+Run `npm --prefix backend run seed:marketplace` to preview three sample titles without contacting AWS. After deployment, an authorized operator may set `USERS_TABLE`, `BOOKS_TABLE`, `LISTINGS_TABLE` and `WISHLISTS_TABLE` from the corresponding stack outputs, set `BOOKMATE_SEED_OWNER` to a verified reader’s Cognito subject, and select the approved AWS profile and region. Run `npm --prefix backend run seed:marketplace -- --apply` to add private sample drafts. Conditional writes skip existing records, and the script leaves the samples unpublished. Review the copy details and add an approximate public pickup location before publishing.
 
 ## Windows tools
 

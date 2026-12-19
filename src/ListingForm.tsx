@@ -6,7 +6,8 @@ import { suggestListingCopy, suggestListingRate } from './conciergeService'
 import InspectionViewer, { DetailPhoto } from './InspectionViewer'
 import { addDays, dateKey, dateText } from './listingDetails'
 import { freeRates, money, percent, rentalAmounts, toPaise } from './money'
-import { buildListing, coverExtraction, draftKey, imageService, loadDraft, metadataService, photoSlots, type BookSuggestion, type PhotoSlot, type WizardDraft } from './listingServices'
+import { buildListing, draftKey, imageService, loadDraft, photoSlots, type BookSuggestion, type PhotoSlot, type WizardDraft } from './listingServices'
+import { marketplace, listingPayload } from './marketplace/api'
 import { Action, ActionLink, Field, kicker, pageWidth, routeHref } from './publicUi'
 import { Badge, ErrorState, fieldClass, IconButton } from './ui'
 
@@ -45,7 +46,7 @@ function validate(step: number, d: WizardDraft, today: string): string {
   if (step <= 1 && (!has(d.title) || !has(d.author))) return 'Enter the book title and author.'
   if (step <= 1 && has(d.isbn) && !validIsbn(d.isbn)) return 'Enter a valid ISBN-10 or ISBN-13, or leave it blank.'
   if (step === 1) {
-    if (!has(d.description) || !has(d.language) || !categories.slice(1).some(item => item === d.category)) return 'Add the language, category and a short description.'
+    if (!has(d.description) || !categories.slice(1).some(item => item === d.category)) return 'Add the category and a short description.'
     if (d.year && !whole(d.year, 1000, new Date().getFullYear() + 1)) return 'Enter a valid publication year.'
     if (d.pages && !whole(d.pages, 1, 20000)) return 'Page count must be a whole number between 1 and 20,000.'
   }
@@ -112,7 +113,7 @@ function ListingAssistant({ mode, draft, inventory, apply }: { mode: 'copy' | 'r
   </section>
 }
 
-export default function ListingForm({ profile, email, lenderBps, inventory, onPublish }: { profile: ReaderProfile; email: string; lenderBps: number; inventory: readonly Book[]; onPublish: (book: ListingDraft) => void }) {
+export default function ListingForm({ profile, email, lenderBps, inventory, onPublish }: { profile: ReaderProfile; email: string; lenderBps: number; inventory: readonly Book[]; onPublish: (book: ListingDraft, status: 'available' | 'draft', photos: WizardDraft['photos']) => Promise<void> }) {
   const [initial] = useState(() => loadDraft(email, profile))
   const [draft, setDraft] = useState(initial.draft)
   const [step, setStep] = useState(initial.step)
@@ -129,6 +130,7 @@ export default function ListingForm({ profile, email, lenderBps, inventory, onPu
   const heading = useRef<HTMLHeadingElement>(null)
   const alert = useRef<HTMLDivElement>(null)
   const publishing = useRef(false)
+  const listingId = useRef<string | null>(null)
   const mounted = useRef(true)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   useEffect(() => {
@@ -149,22 +151,36 @@ export default function ListingForm({ profile, email, lenderBps, inventory, onPu
     try { await task() } catch (error) { if (mounted.current) showError(error instanceof Error ? error.message : 'Something went wrong. Try again.') }
     finally { if (mounted.current) setWork('') }
   }
+  async function find(term: string): Promise<BookSuggestion[]> {
+    const exactIsbn = term.replace(/[-\s]/g, '').toUpperCase()
+    const byIsbn = /^\d{9}[\dX]$|^\d{13}$/.test(exactIsbn)
+    const books = await marketplace.findBooks(byIsbn ? exactIsbn : undefined)
+    const input = term.toLowerCase()
+    return books.filter(book => byIsbn || `${book.title} ${book.authors.join(' ')}`.toLowerCase().includes(input))
+      .slice(0, 5).map(book => ({
+        title: book.title, author: book.authors.join('; '), category: book.category, isbn: book.isbn ?? '',
+        language: book.language ?? '', binding: book.binding ?? '', publisher: book.publisher ?? '',
+        description: book.description ?? '', edition: book.edition ?? '', pages: book.pages?.toString() ?? '',
+        subtitle: book.subtitle ?? '', year: book.year?.toString() ?? '',
+      }))
+  }
   const search = () => void operate('Searching…', async () => {
     const term = query.trim()
     if (term.length < 2) { showError('Enter at least two characters to search.'); return }
     setCandidate(null)
-    const results = await metadataService.search(term)
+    const results = await find(term)
     if (mounted.current) { setMatches(results); setSearchNote(results.length ? 'Choose a match to preview its metadata.' : 'No catalog match. Try a different search or enter the details manually.') }
   })
   const extract = () => void operate('Checking cover…', async () => {
     const front = draft.photos.front
     if (!front) return
     setCandidate(null); setMatches([])
-    const result = await coverExtraction.extract(front, query)
+    const hint = query.trim() || front.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').replace(/\b(front|cover|final)\b/gi, '').trim()
+    const result = hint ? (await find(hint))[0] ?? null : null
     if (mounted.current) { setCandidate(result); setSearchNote(result ? 'Simulated match. Review these details before applying them.' : 'No simulated match. Try entering the title in the search field, or use manual entry.') }
   })
   const input = (key: keyof WizardDraft, name: string, attrs: { type?: string; min?: number; max?: number; maxLength?: number; placeholder?: string; disabled?: boolean } = {}) => <Field id={`wizard-${key}`} label={name} value={String(draft[key])} onChange={event => set(key, event.target.value)} {...attrs}/>
-  const select = <K extends keyof WizardDraft>(key: K, name: string, options: readonly string[]) => <label className={`block ${labelClass}`}>{name}<select value={String(draft[key])} className={`${fieldClass} mt-1.5`} onChange={event => set(key, event.target.value as WizardDraft[K])}>{options.map(option => <option key={option} value={option}>{option || 'Choose a category'}</option>)}</select></label>
+  const select = <K extends keyof WizardDraft>(key: K, name: string, options: readonly string[]) => <label className={`block ${labelClass}`}>{name}<select id={`wizard-${key}`} value={String(draft[key])} className={`${fieldClass} mt-1.5`} onChange={event => set(key, event.target.value as WizardDraft[K])}>{options.map(option => <option key={option} value={option}>{option || (key === 'binding' ? 'Not provided' : 'Choose a category')}</option>)}</select></label>
   const area = (key: 'description' | 'conditionNotes', name: string, placeholder: string) => <label className={`block ${labelClass}`}>{name}<textarea className={`${fieldClass} mt-1.5 block py-2.5`} rows={3} maxLength={1200} value={draft[key]} placeholder={placeholder} onChange={event => set(key, event.target.value)}/></label>
   const toggle = (key: 'free' | 'delivery' | typeof conditionFlags[number][0], label: string) => <label className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-md border border-rule px-3 text-sm font-medium text-ink"><input type="checkbox" checked={draft[key]} onChange={event => set(key, event.target.checked)} className="size-4 shrink-0 accent-forest"/>{label}</label>
   const photo = (slot: PhotoSlot, name: string) => {
@@ -178,23 +194,32 @@ export default function ListingForm({ profile, email, lenderBps, inventory, onPu
       }}/></label>{current && <Action variant="quiet" className="px-2" aria-label={`Remove ${name.toLowerCase()}`} disabled={Boolean(work)} onClick={() => { const next = { ...draft.photos }; delete next[slot]; set('photos', next) }}>Remove</Action>}</div>
     </div>
   }
-  const preview = () => <InspectionViewer book={bookFromDraft(buildListing(draft, profile, 'wizard-preview'))}/>
+  const preview = () => {
+    const input = buildListing(draft, profile, 'wizard-preview')
+    const book = bookFromDraft(input)
+    return <InspectionViewer book={{ ...book, dimensions: listingPayload(input).book.dimensions }}/>
+  }
   const exampleDays = Math.max(1, Math.min(Number(draft.max) || 7, Math.max(Number(draft.min) || 1, 7)))
   const { rent, commission, lenderEarnings } = rentalAmounts(toPaise(draft.free ? 0 : Number(draft.rate) || 0), exampleDays, 0, 0, { ...freeRates, lenderBps })
   const earnings = <div className="rounded-lg border border-forest/15 bg-mosswash p-4" aria-live="polite"><p className={labelClass}>Estimated earnings · {exampleDays} days</p><p className="mt-1 font-editorial text-3xl font-semibold text-forest">{money(lenderEarnings)}</p><p className={`mt-1 ${muted}`}>{money(rent)} rental income − {money(commission)} demo platform commission ({percent(lenderBps)}). Deposit and delivery are excluded.</p></div>
-  function submit(event: FormEvent) {
-    event.preventDefault()
+  function submit(event: FormEvent | null, target: 'available' | 'draft' = 'available') {
+    event?.preventDefault()
     if (work || publishing.current) return
     if (step < 6) { const error = validate(step, draft, today); if (error) showError(error); else move(step + 1); return }
     for (let index = 0; index < 6; index++) {
       const error = validate(index, draft, today)
       if (error) { move(index); showError(error); return }
     }
-    if (!confirmed) { showError('Confirm the listing terms before publishing.'); return }
-    const book = buildListing(draft, profile, crypto.randomUUID())
+    if (target === 'available' && !confirmed) { showError('Confirm the listing terms before publishing.'); return }
+    listingId.current ??= crypto.randomUUID()
+    const book = buildListing(draft, profile, listingId.current)
     publishing.current = true
-    try { localStorage.removeItem(draftKey(email)) } catch { /* publishing remains session-only */ }
-    onPublish(book)
+    void operate(target === 'draft' ? 'Saving draft…' : 'Publishing…', async () => {
+      try {
+        await onPublish(book, target, draft.photos)
+        try { localStorage.removeItem(draftKey(email)) } catch { /* the listing was saved remotely */ }
+      } finally { publishing.current = false }
+    })
   }
   return <div className={`${pageWidth} pb-12`}>
     <nav aria-label="Breadcrumb" className="flex min-h-13 flex-wrap items-center gap-2 text-sm text-muted"><ActionLink href={routeHref('/account/listings')}><ArrowLeft size={16}/> My Listings</ActionLink><ChevronRight size={15}/><span aria-current="page">List a book</span></nav>
@@ -219,9 +244,9 @@ export default function ListingForm({ profile, email, lenderBps, inventory, onPu
             {candidate && <div className="rounded-lg border border-forest/20 bg-mosswash p-3"><p className={labelClass}>Metadata preview</p><p className="mt-1 font-editorial text-xl font-semibold text-forest">{candidate.title}</p>{candidate.subtitle && <p className={muted}>{candidate.subtitle}</p>}<p className={muted}>{[candidate.author, candidate.isbn && `ISBN ${candidate.isbn}`, candidate.publisher, candidate.year, candidate.edition, candidate.language, candidate.category, candidate.binding, candidate.pages && `${candidate.pages} pages`].filter(Boolean).join(' · ')}</p><p className={`mt-1 ${muted}`}>{candidate.description}</p><Action className="mt-2" onClick={() => { setConfirmed(false); setDraft(current => ({ ...current, ...candidate, language: candidate.language || current.language })); setCandidate(null); setSearchNote('Metadata applied. Correct any details below or in the next step.'); setFailure('') }}>Use these details</Action></div>}
             <div className="border-t border-rule pt-4"><p className="mb-3 font-editorial text-xl font-semibold text-forest">Enter or correct details manually</p><div className={fields}>{input('title', 'Book title', { maxLength: 120 })}{input('author', 'Author', { maxLength: 100 })}{input('isbn', 'ISBN (optional)', { maxLength: 24 })}</div></div>
           </>}
-          {step === 1 && <><div className={fields}>{input('title', 'Book title', { maxLength: 120 })}{input('subtitle', 'Subtitle (optional)', { maxLength: 120 })}{input('author', 'Author', { maxLength: 100 })}{input('isbn', 'ISBN (optional)', { maxLength: 24 })}{input('publisher', 'Publisher (optional)', { maxLength: 90 })}{input('edition', 'Edition (optional)', { maxLength: 60 })}{input('year', 'Publication year (optional)', { type: 'number', min: 1000 })}{input('language', 'Language', { maxLength: 40 })}{select('category', 'Category', ['', ...categories.slice(1)])}{input('pages', 'Page count (optional)', { type: 'number', min: 1 })}{select('binding', 'Binding', ['Paperback', 'Hardcover'])}{input('dimensions', 'Dimensions (optional)', { placeholder: 'e.g. 20 × 13 × 2 cm', maxLength: 65 })}</div>{area('description', 'Book description', 'What is this book about?')}</>}
+          {step === 1 && <><div className={fields}>{input('title', 'Book title', { maxLength: 120 })}{input('subtitle', 'Subtitle (optional)', { maxLength: 120 })}{input('author', 'Authors (separate with ;)', { maxLength: 240 })}{input('isbn', 'ISBN (optional)', { maxLength: 24 })}{input('publisher', 'Publisher (optional)', { maxLength: 90 })}{input('edition', 'Edition (optional)', { maxLength: 60 })}{input('year', 'Publication year (optional)', { type: 'number', min: 1000 })}{input('language', 'Language (optional)', { maxLength: 40 })}{select('category', 'Category', ['', ...categories.slice(1)])}{input('pages', 'Page count (optional)', { type: 'number', min: 1 })}{select('binding', 'Binding', ['', 'Paperback', 'Hardcover'])}{input('dimensions', 'Height × width × depth (optional)', { placeholder: 'e.g. 20 × 13 × 2 cm', maxLength: 65 })}</div>{area('description', 'Book description', 'What is this book about?')}</>}
           {step === 2 && <><fieldset><legend className={`mb-2 ${labelClass}`}>Condition grade</legend><div className={fields}>{gradeOptions.map(([grade, desc]) => <label className={`flex min-h-16 cursor-pointer items-start gap-2 rounded-lg border p-3 ${draft.grade === grade ? 'border-forest bg-mosswash' : 'border-rule'}`} key={grade}><input className="mt-1 size-4 shrink-0 accent-forest" type="radio" name="grade" checked={draft.grade === grade} onChange={() => set('grade', grade)}/><span className={labelClass}>{grade}<span className={`block font-normal ${muted}`}>{desc}</span></span></label>)}</div></fieldset><fieldset><legend className={`mb-2 ${labelClass}`}>Mark any defects that apply</legend><div className={fields}>{conditionFlags.map(([key, name]) => <div key={key}>{toggle(key, name)}</div>)}</div></fieldset>{input('other', 'Other defects (optional)', { maxLength: 180 })}{area('conditionNotes', 'Detailed condition description', 'e.g. Corners are worn; two chapters have pencil notes.')}</>}
-          {step === 3 && <><p className={muted}>Photos are optional and stay on this device until publication in this demo. Up to 8 MB per original image.</p><div className={fields}>{photoSlots.map(([key, name]) => photo(key, name))}</div><label className={`block ${labelClass}`}>Model thickness · {Math.round(draft.thickness * 100)}%<input type="range" min=".65" max="1.5" step=".05" value={draft.thickness} className="block h-11 w-full accent-forest" onChange={event => set('thickness', Number(event.target.value))}/></label>{preview()}</>}
+          {step === 3 && <><p className={muted}>Photos are optional. Saving to your account uploads them privately. Choose originals under 8 MB.</p><div className={fields}>{photoSlots.map(([key, name]) => photo(key, name))}</div><label className={`block ${labelClass}`}>Model thickness · {Math.round(draft.thickness * 100)}%<input type="range" min=".65" max="1.5" step=".05" value={draft.thickness} className="block h-11 w-full accent-forest" onChange={event => set('thickness', Number(event.target.value))}/></label>{preview()}</>}
           {step === 4 && <>{toggle('free', 'Offer free lending') }<div className={fields}>{input('value', 'Original book value (₹, optional)', { type: 'number', min: 0 })}{input('rate', 'Daily rental rate (₹)', { type: 'number', min: 1, disabled: draft.free })}{input('deposit', 'Refundable deposit (₹)', { type: 'number', min: 0 })}{input('late', 'Late fee per day (₹)', { type: 'number', min: 0 })}{input('min', 'Minimum duration (days)', { type: 'number', min: 1, max: 60 })}{input('max', 'Maximum duration (days)', { type: 'number', min: 1, max: 60 })}{select('extension', 'Extension policy', ['By request before the return date', 'Extensions not offered'])}{select('cancellation', 'Cancellation policy', ['Free cancellation before handover', 'Free cancellation up to 24 hours before handover'])}</div>{earnings}</>}
           {step === 1 && <ListingAssistant key="copy" mode="copy" draft={draft} inventory={inventory} apply={value => set('description', value)}/>}
           {step === 4 && <ListingAssistant key="rate" mode="rate" draft={draft} inventory={inventory} apply={value => set('rate', value)}/>}
@@ -232,11 +257,11 @@ export default function ListingForm({ profile, email, lenderBps, inventory, onPu
             <ReviewBlock title="Photographs and 3D" edit={() => move(3)}>{preview()}<p className="mt-2">{Object.keys(draft.photos).length} uploaded photos</p><div className="mt-2 flex flex-wrap gap-2">{photoSlots.map(([key, name]) => { const item = draft.photos[key]; return item && <figure key={key} className="w-20"><DetailPhoto src={item.src} label={name} className="aspect-square w-full rounded object-cover"/><figcaption>{name}</figcaption></figure> })}</div></ReviewBlock>
             <ReviewBlock title="Rental pricing" edit={() => move(4)}><p>{draft.free ? 'Free lending' : `${inr.format(Number(draft.rate))}/day`} · {inr.format(Number(draft.deposit))} deposit · {draft.min}–{draft.max} days</p><p>{draft.value !== '' && `${inr.format(Number(draft.value))} original value · `}{inr.format(Number(draft.late))} late fee/day</p><p>{draft.extension} · {draft.cancellation}</p><div className="mt-3">{earnings}</div></ReviewBlock>
             <ReviewBlock title="Availability and location" edit={() => move(5)}><p>{[draft.pickup, draft.campus, draft.city].filter(Boolean).join(' · ')}</p><p>{draft.handover}{draft.delivery && ` · Delivery in ${draft.deliveryArea} for ${inr.format(Number(draft.deliveryFee))}`}</p><p>{draft.blocked.filter(day => day >= today).length ? `Blocked: ${draft.blocked.filter(day => day >= today).sort().map(dateText).join(', ')}` : 'No upcoming dates blocked.'}</p></ReviewBlock>
-            <label className="flex min-h-11 items-start gap-2.5 rounded-md border border-rule bg-paper p-3 text-sm font-medium text-forest"><input className="mt-0.5 size-4 shrink-0 accent-forest" type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)}/> I can lend this copy, and the condition, photographs, pricing and availability are accurate. I understand this is a demo listing.</label>
+            <label className="flex min-h-11 items-start gap-2.5 rounded-md border border-rule bg-paper p-3 text-sm font-medium text-forest"><input className="mt-0.5 size-4 shrink-0 accent-forest" type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)}/> I can lend this copy, and the condition, photographs, pricing and availability are accurate.</label>
           </>}
           {work && <p role="status" className={muted}>{work}</p>}
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-rule p-4 sm:px-6"><Action variant="quiet" onClick={() => move(step - 1)} disabled={step === 0 || Boolean(work)}><ArrowLeft size={17}/> Back</Action><Action type="submit" disabled={Boolean(work)}>{step === 6 ? 'Publish listing' : 'Continue'} <ArrowRight size={17}/></Action></div>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-rule p-4 sm:px-6"><Action variant="quiet" onClick={() => move(step - 1)} disabled={step === 0 || Boolean(work)}><ArrowLeft size={17}/> Back</Action>{step === 6 && <Action variant="secondary" disabled={Boolean(work)} onClick={() => submit(null, 'draft')}>Save private draft</Action>}<Action type="submit" disabled={Boolean(work)}>{step === 6 ? 'Publish listing' : 'Continue'} <ArrowRight size={17}/></Action></div>
       </form>
       <aside className="space-y-3 md:col-start-2 xl:col-start-3 xl:row-start-1">
         <div className="rounded-xl border border-forest/15 bg-mosswash p-4"><div className="flex items-center gap-2 text-forest"><Info size={18}/><p className="text-sm font-semibold">Lender tip</p></div><p className="mt-2 font-editorial text-xl font-semibold text-forest">{tips[step][0]}</p><p className={`mt-2 ${muted}`}>{tips[step][1]}</p></div>

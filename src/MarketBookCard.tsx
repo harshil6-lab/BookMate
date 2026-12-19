@@ -31,6 +31,8 @@ export function CssBook({ book }: { book: Book }) {
         <span className="relative z-10 mt-1 max-w-full px-0.5 text-balance font-editorial font-bold leading-[1.02] [overflow-wrap:anywhere]" style={{ fontSize: coverTitleSize }}>{book.title}</span>
         <CoverMark design={book.design}/>
         <span className="relative z-10 max-w-full px-1 text-[0.65rem] leading-tight [overflow-wrap:anywhere]">{book.author}</span>
+        {book.inspection?.front && <img key={book.inspection.front} src={book.inspection.front} alt="" loading="lazy" className="absolute inset-0 z-20 size-full object-cover"
+          onError={event => { event.currentTarget.hidden = true }}/>}
       </div>
     </div>
   </div>

@@ -5,6 +5,7 @@ import { sessionStorage as amplifySessionStorage } from 'aws-amplify/utils'
 import type { ChallengeKind, ReaderProfile } from '../authService'
 import { ApiError, createAuthenticatedClient } from './apiClient'
 import { verifiedIdentity, type AuthenticatedReader } from './identity'
+import { prepareJpeg, uploadImage } from '../marketplace/upload'
 
 const { VITE_API_BASE_URL: baseUrl, VITE_AWS_REGION: region, VITE_COGNITO_USER_POOL_ID: poolId, VITE_COGNITO_CLIENT_ID: clientId } = import.meta.env
 const configured = Boolean(baseUrl && region && poolId?.startsWith(`${region}_`) && clientId)
@@ -31,17 +32,22 @@ export const authenticatedRequest = createAuthenticatedClient(baseUrl, async ref
 
 const challengeKey = (kind: ChallengeKind) => `bookmate:cognito:${clientId}:${kind}`
 const challengeEmail = (kind: ChallengeKind) => sessionStorage.getItem(challengeKey(kind))
-const profileKey = (sub: string) => `bookmate:reader-profile:${poolId}:${sub}`
 const normalize = (email: string) => email.trim().toLowerCase()
 
-function getProfile(sub: string): ReaderProfile | null {
-  try {
-    const profile = JSON.parse(localStorage.getItem(profileKey(sub)) ?? 'null') as ReaderProfile | null
-    if (!profile || typeof profile.name !== 'string' || typeof profile.city !== 'string'
-      || typeof profile.photo !== 'string' || typeof profile.institution !== 'string'
-      || typeof profile.interests !== 'string' || !Array.isArray(profile.categories)) return null
-    return profile
-  } catch { return null }
+function identityWithProfile(value: unknown, claims: { sub?: unknown; email?: unknown; emailVerified?: unknown }): AuthenticatedReader {
+  const reader = verifiedIdentity(value, claims)
+  const { profile, profileVersion } = value as { profile: Partial<ReaderProfile> | null; profileVersion: number }
+  if (!Number.isInteger(profileVersion) || profileVersion < 1 || profile === undefined) throw new Error('The account API has not been updated for persistent profiles.')
+  if (profile && (typeof profile.name !== 'string' || typeof profile.city !== 'string' || !Array.isArray(profile.categories))) throw new Error('The account API returned an invalid profile.')
+  return { ...reader, profileVersion, profile: profile ? {
+    name: profile.name!, city: profile.city!, categories: profile.categories!, photo: profile.photo ?? '',
+    institution: profile.institution ?? '', interests: profile.interests ?? '',
+  } : null }
+}
+
+async function currentIdentity(value: unknown) {
+  const claims = (await fetchAuthSession()).tokens?.idToken?.payload
+  return identityWithProfile(value, { sub: claims?.sub, email: claims?.email, emailVerified: claims?.email_verified })
 }
 
 async function restoreSession(forceRefresh = false): Promise<AuthenticatedReader | null> {
@@ -52,9 +58,7 @@ async function restoreSession(forceRefresh = false): Promise<AuthenticatedReader
     if (!tokens?.accessToken) return null
     const identity = await authenticatedRequest('/me')
     // The request can force a refresh on HTTP 401. Read the matching current ID claims.
-    const claims = (await fetchAuthSession()).tokens?.idToken?.payload
-    const reader = verifiedIdentity(identity, { sub: claims?.sub, email: claims?.email, emailVerified: claims?.email_verified })
-    return { ...reader, profile: getProfile(reader.id) }
+    return await currentIdentity(identity)
   } catch (error) {
     if ((error instanceof ApiError && error.status === 401)
       || (error instanceof Error && ['NotAuthorizedException', 'UserUnAuthenticatedException', 'UserNotFoundException', 'UserNotConfirmedException'].includes(error.name))) return null
@@ -124,12 +128,14 @@ export const authService = {
     await confirmResetPassword({ username: pendingEmail('reset'), confirmationCode: code.trim(), newPassword: password })
     sessionStorage.removeItem(challengeKey('reset'))
   },
-  async saveProfile(sub: string, profile: ReaderProfile) {
+  async saveProfile(sub: string, profile: ReaderProfile, version: number, previousPhoto: string) {
     const reader = await restoreSession()
     if (reader?.id !== sub) throw new Error('Sign in again before saving your profile.')
-    try { localStorage.setItem(profileKey(sub), JSON.stringify(profile)) }
-    catch { throw new Error('Could not save your profile in this browser. Try a smaller photo or free some browser space.') }
-    return { ...reader, profile }
+    const { photo, ...data } = profile
+    const upload = photo === previousPhoto ? undefined : photo ? await uploadImage(authenticatedRequest, 'avatar', await prepareJpeg(photo)) : null
+    const result = await authenticatedRequest('/me', { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ version, profile: data, upload }) })
+    return currentIdentity(result)
   },
   async signOut() {
     configure()

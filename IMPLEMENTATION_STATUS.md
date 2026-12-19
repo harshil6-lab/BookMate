@@ -1,6 +1,24 @@
 # Implementation status
 
-## Cognito authentication
+## Phase 3.5 persistent marketplace
+
+The local SAM implementation adds persistent profiles, books, physical-copy listings, wishlists and private image storage. The existing React screens use those APIs. Rentals, payments, messaging, community and moderation still use the sandbox services.
+
+| Verification | Result |
+| --- | --- |
+| `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm build` | Passed. The production build still reports its bundle-size warning |
+| `pnpm test` and `pnpm test:auth` | 34 domain tests and 4 auth client tests passed |
+| `npm --prefix backend run typecheck` and `npm --prefix backend test` | Passed. 18 tests passed, including 8 existing and 10 new marketplace tests |
+| `sam validate --lint --region ap-south-1 --template-file infrastructure/template.yaml` | Passed |
+| `sam build --template-file infrastructure/template.yaml --build-dir .aws-sam/marketplace-build` | Passed for the health and marketplace Lambdas |
+| DynamoDB Local 3.3.2 | Passed profile initialization and version checks, transactional publishing, ISBN and category indexes, cursor binding, wishlist visibility and active-rental deletion guards |
+| Direct invocation of SAM artifacts | Built `GET /health`, `GET /me` and `POST /me/uploads` returned 200, 200, and 201 locally. The marketplace build uses CommonJS for its SDK dependencies |
+| Edge with intercepted Cognito, API and upload responses | Passed marketplace browsing, lazy WebGL and mobile CSS 3D controls, uploading a cover, publishing through the wizard, and reloading listings and the wishlist |
+| `npm --prefix backend run seed:marketplace` | Dry run passed. No records were written |
+
+The AWS stack was not deployed in this phase. Live API Gateway, Cognito and S3 integration is pending deployment approval. See [database behavior and retention](DATABASE.md), the [API contract](API_CONTRACTS.md), and [deployment and frontend configuration](README.md).
+
+## Cognito authentication historical baseline
 
 The local implementation adds verified-email signup, recovery, sign-in, logout, token refresh, and restored sessions through Amplify Auth. The existing API gains JWT-protected `GET /me`. The frontend uses the Cognito subject as the account key and uses the role returned by the API to gate the administration sandbox.
 

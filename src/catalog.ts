@@ -8,6 +8,7 @@ export type Book = {
   id: string
   title: string
   author: string
+  authors?: string[]
   category: Exclude<Category, 'All books'>
   city: string
   university: string
@@ -24,7 +25,7 @@ export type Book = {
   edition: string
   language: string
   condition: string
-  binding: 'Hardcover' | 'Paperback'
+  binding: 'Hardcover' | 'Paperback' | ''
   availability: 'Available' | 'On loan'
   paused?: boolean
   deposit: number
@@ -38,6 +39,9 @@ export type Book = {
   daysAgo: number
   coverInk: string
   design: number
+  version?: number
+  listingStatus?: 'draft' | 'available' | 'unavailable' | 'reserved' | 'rented'
+  dimensions?: { widthCm: number; heightCm: number; depthCm: number }
   inspection?: InspectionMedia
   owner?: { name: string; photo?: string; id?: string }
   metadata?: ListingMetadata
@@ -60,6 +64,7 @@ const coords: Record<string, [number, number]> = { Bengaluru: [12.97, 77.59], De
 const lower = (value: string) => value.toLowerCase().normalize('NFKD').replace(/\p{Diacritic}/gu, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
 
 export function distanceFrom(book: Book, origin: string) {
+  if (book.version !== undefined) return Infinity
   if (book.city === origin) return book.distance
   const from = coords[origin], to = coords[book.city]
   if (!from || !to) return Infinity
@@ -78,7 +83,7 @@ function relevance(book: Book, input: string) {
   return 1 + Math.max(...indexes.map((field, index) => field === query ? 30 - index : field.includes(query) ? 15 - index : 0))
 }
 
-function search({ text, filters: f, sort, origin }: CatalogQuery) {
+export function searchInventory(inventory: readonly Book[], { text, filters: f, sort, origin }: CatalogQuery) {
   const matches = inventory.map(book => ({ book, score: relevance(book, text) })).filter(({ book, score }) =>
     !book.paused && score > 0 && (f.category === 'All books' || book.category === f.category)
     && (!f.genre || book.genre === f.genre) && (!f.subject || book.subject === f.subject)
@@ -104,6 +109,8 @@ function search({ text, filters: f, sort, origin }: CatalogQuery) {
   }).map(({ book }) => book)
 }
 
+const search = (query: CatalogQuery) => searchInventory(inventory, query)
+
 // Frontend adapter: an eventual marketplace API can implement the same query.
 export interface CatalogService {
   list(): Book[]
@@ -118,11 +125,10 @@ export function bookFromDraft(draft: ListingDraft): Book {
   const normalized = draft.isbn?.replace(/[-\s]/g, '')
   const work = inventory.find(book => normalized && book.isbn === normalized)
     ?? inventory.find(book => lower(book.title) === lower(draft.title) && lower(book.author) === lower(draft.author))
-  const matchingEdition = work?.isbn === normalized
   return { ...draft, workId: work?.workId ?? draft.id, isbn: normalized ?? '', genre: work?.genre ?? '', subject: work?.subject ?? '', keywords: `${work?.keywords ?? ''} ${draft.note}`.trim(),
-    edition: draft.edition || 'Not specified', language: draft.language || (matchingEdition ? work?.language : '') || 'Not specified', condition: draft.condition || 'Not specified', binding: draft.binding ?? 'Paperback',
-    availability: 'Available', deposit: draft.deposit ?? 0, minDays: draft.minDays ?? 1, maxDays: draft.maxDays ?? 14, area: draft.area || draft.city,
-    distance: 5, rating: null, popularity: 0, verified: false, daysAgo: 0, coverInk: '#fff8e7', design: 1 }
+    edition: draft.edition || 'Not specified', language: draft.language || 'Not specified', condition: draft.condition || 'Not specified', binding: draft.binding ?? '',
+    availability: 'Available', deposit: draft.deposit ?? 0, minDays: draft.minDays ?? 1, maxDays: draft.maxDays ?? 14, area: draft.area ?? '',
+    distance: Infinity, rating: null, popularity: 0, verified: false, daysAgo: 0, coverInk: '#fff8e7', design: 1 }
 }
 export const catalog: CatalogService = {
   list: () => [...inventory],

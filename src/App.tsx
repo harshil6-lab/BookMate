@@ -1,7 +1,9 @@
 import { ArrowRight, Bell, BookOpen, Bookmark, Check, CircleHelp, Crown, LogIn, LogOut, MapPin, Menu, Plus, Search, Sparkles, Users, X } from 'lucide-react'
 import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
 import { accountRoutes, publicRoutes } from './routes'
-import { catalog, categories, demoOwnedIds, inr, type Book, type ListingDraft } from './catalog'
+import { categories, inr, type Book, type ListingDraft } from './catalog'
+import { marketplace } from './marketplace/api'
+import { useMarket } from './marketplace/useMarket'
 import { Avatar, Badge, buttonClass, Confirmation, CoverFallback, Dialog, Empty, ErrorState, fieldClass, IconButton, Skeleton } from './ui'
 import AuthPages, { authPaths, type AuthPath } from './AuthPages'
 import { authService } from './auth/cognito'
@@ -162,9 +164,9 @@ function RoutePreview({ label }: { label: string }) {
   return <div className="mt-5"><Empty title={`${label} is planned`}><p>This route is ready for its next build phase. No live service is connected.</p><a className={`${buttonClass.secondary} mt-4`} href={href('/marketplace')}>Browse the marketplace <ArrowRight size={17}/></a></Empty></div>
 }
 
-function BookDialog({ book, actions, close, startIn3D, onOpenCopy }: { book: Book; actions: ShelfActions; close: () => void; startIn3D?: boolean; onOpenCopy: (book: Book) => void }) {
+function BookDialog({ inventory, book, actions, close, startIn3D, onOpenCopy }: { inventory: Book[]; book: Book; actions: ShelfActions; close: () => void; startIn3D?: boolean; onOpenCopy: (book: Book) => void }) {
   const [model, setModel] = useState(Boolean(startIn3D))
-  const otherCopies = catalog.list().filter(copy => copy.workId === book.workId && copy.id !== book.id)
+  const otherCopies = inventory.filter(copy => copy.workId === book.workId && copy.id !== book.id)
   return <Dialog title={book.title} onClose={close}>
     {model ? <Suspense fallback={<Skeleton label="Loading 3D book preview" />}><BookModel book={book} /></Suspense> : <div className="group h-48 overflow-hidden rounded-md" style={{ backgroundColor: book.tint }}><CssBook book={book}/></div>}
     <div className="mt-4 flex flex-wrap items-center justify-between gap-2"><span className="text-sm text-muted">By {book.author}</span><Badge>{book.availability}</Badge></div>
@@ -206,7 +208,7 @@ export default function App() {
     setCommunity(changed)
     return true
   }
-  const [listings, setListings] = useState(() => catalog.list().filter(book => (demoOwnedIds as readonly string[]).includes(book.id)).map(book => ({ email: demoReaderEmail, book })))
+
   const [rentals, setRentals] = useState(seedRentals)
   const rentalStore = useRef(rentals)
   const [cases, setCases] = useState<Dispute[]>(() => rentals.flatMap(r => r.status === 'DISPUTED' && r.dispute ? [{
@@ -222,7 +224,7 @@ export default function App() {
   const [adminSession, setAdminSession] = useState(false)
   const [adminConfig, setAdminConfig] = useState(defaultAdminConfig)
   const [adminAudit, setAdminAudit] = useState<AuditEntry[]>([])
-  const [removedListings, setRemovedListings] = useState<Book[]>([])
+  const removedListings: Book[] = []
   const [suspendedPeers, setSuspendedPeers] = useState<string[]>([])
   const [today, setToday] = useState(() => dateKey(new Date()))
   const updateRentals = (next: Rental[]) => { rentalStore.current = next; setRentals(next) }
@@ -246,13 +248,20 @@ export default function App() {
   const [draftRefresh, setDraftRefresh] = useState(0)
   const [conciergeHistory, setConciergeHistory] = useState<Record<string, ConciergeTurn[]>>({})
   const readerKey = reader?.id ?? ''
+  const detailId = path.startsWith('/books/') ? path.slice(7) : ''
+  const market = useMarket(readerKey, detailId)
+  const catalogBooks = market.publicList.books
+  const savedBooks = market.wishlist.books
+  const myListings = market.mine.books
+  const listings = [...catalogBooks, ...myListings].map(book => ({ email: book.owner?.id ?? '', book }))
+  const pendingWishes = useRef(new Set<string>())
   const eligibleForAdmin = Boolean(reader?.roles.includes('admin'))
   const adminPrincipal = eligibleForAdmin && adminSession && reader ? { ...demoOperator, id: reader.id, label: reader.profile?.name ?? reader.email } : null
   const finance = financeByEmail[readerKey] ?? emptyFinance
   const readerPlus = hasPlan(finance, 'reader', today)
   const lenderPro = hasPlan(finance, 'lender', today)
   const data = dataByEmail[readerKey] ?? emptyReader
-  const saved = new Set(data.saved)
+  const saved = new Set(savedBooks.map(book => book.id))
   const updateData = (update: (value: ReaderData) => ReaderData) => {
     setDataByEmail(previous => ({ ...previous, [readerKey]: update(previous[readerKey] ?? emptyReader) }))
   }
@@ -268,12 +277,7 @@ export default function App() {
       updateCommunity(id, { kind: 'profile', person: { id, name: profile.name, campus: profile.institution || profile.city, bio: profile.interests, interests: profile.categories, tint: '#e8e2cf', photo: profile.photo || undefined } })
       if (firstProfile) communications.publishNotice(id, { id: 'reader-membership', category: 'Subscriptions', title: 'Your Free plan is active', text: 'Browse, borrow, lend, and join reading clubs. Optional upgrades use simulated billing only.', href: href(membershipPath), at: new Date().toISOString() })
     }
-    if (nextReader && !reader) setDataByEmail(previous => {
-      const guest = previous['']
-      if (!guest?.saved.length) return previous
-      const target = previous[nextReader.id] ?? emptyReader
-      return { ...previous, '': emptyReader, [nextReader.id]: { ...target, saved: [...new Set([...target.saved, ...guest.saved])] } }
-    })
+
     setReader(nextReader)
   }
   useEffect(() => {
@@ -294,7 +298,7 @@ export default function App() {
         const restored = await authService.restoreSession()
         if (!active) return
         if (restored?.id !== readerKey) { setReader(null); setAdminSession(false); return }
-        setReader(current => current?.id === readerKey ? { ...current, email: restored.email, roles: restored.roles } : current)
+        setReader(current => current?.id === readerKey ? (restored.profileVersion >= current.profileVersion ? restored : { ...current, roles: restored.roles }) : current)
       } catch {
         if (active) setReader(current => current?.id === readerKey ? { ...current, roles: ['reader'] } : current)
       } finally { pending = false }
@@ -325,12 +329,12 @@ export default function App() {
   }, [location, path, query])
   useEffect(() => {
     if (!path.startsWith('/books/')) return
-    const book = catalog.list().find(item => listingPath(item) === path)
+    const book = market.detail?.book
     if (book) {
       setRecentViews(current => [book, ...current.filter(item => item.id !== book.id)].slice(0, 10))
       setListingViews(current => ({ ...current, [book.id]: (current[book.id] ?? 0) + 1 }))
     }
-  }, [path])
+  }, [path, market.detail?.book?.id])
   useEffect(() => {
     if (!toast) return
     const timeout = window.setTimeout(() => setToast(''), 3300)
@@ -341,10 +345,24 @@ export default function App() {
     setPreview({ book, startIn3D })
   }
   const actions: ShelfActions = { saved, open: openBook, toggle: book => {
+    if (!readerKey) { navigate('/signin?next=' + encodeURIComponent(listingPath(book))); return }
+    if (market.wishlist.loading || pendingWishes.current.has(book.id)) return
+    pendingWishes.current.add(book.id)
     const exists = saved.has(book.id)
-    updateData(value => addActivity({ ...value, saved: exists ? value.saved.filter(id => id !== book.id) : [...new Set([...value.saved, book.id])] }, book.title, exists ? 'Removed from wishlist' : 'Added to wishlist', href('/account/bookshelf?tab=Wishlist')))
-    setToast(exists ? 'Removed from your wishlist.' : 'Saved to your wishlist.')
+    void (exists ? marketplace.dropWish(book.id) : marketplace.saveWish(book.id)).then(() => {
+      market.wishlist.update(items => exists ? items.filter(item => item.id !== book.id) : [...items, book])
+      setToast(exists ? 'Removed from your wishlist.' : 'Saved to your wishlist.')
+    }).catch(error => setToast(error instanceof Error ? error.message : 'Could not update the wishlist.'))
+      .finally(() => pendingWishes.current.delete(book.id))
   } }
+  const clearWishlist = async () => {
+    setConfirm(false)
+    for (const book of savedBooks) {
+      try { await marketplace.dropWish(book.id); market.wishlist.update(items => items.filter(item => item.id !== book.id)) }
+      catch { setToast('Could not clear every saved copy. Try again.'); return }
+    }
+    setToast('Wishlist cleared.')
+  }
   const updateSearch = (text: string) => {
     const term = text.trim()
     setSearch(term)
@@ -363,8 +381,7 @@ export default function App() {
     catch { setToast('Could not sign out. Try again.'); return }
     setAdminSession(false); setReader(null); setRecentSearches([]); setRecentViews([]); setMenu(null); setToast('You’ve signed out.'); navigate('/')
   }
-  const savedBooks = catalog.list().filter(book => saved.has(book.id))
-  const myListings = listings.filter(item => item.email === reader?.id).map(item => item.book)
+
   const updateFinance = (update: (current: FinanceAccount) => FinanceAccount, notice?: { title: string; text: string; category: 'Payments' | 'Subscriptions'; path: string }) => {
     if (!reader?.profile || !readerKey) return 'Sign in with a reader profile to continue.'
     try {
@@ -388,31 +405,27 @@ export default function App() {
     return accountRates(financeStore.current[readerKey] ?? emptyFinance, (owner && financeStore.current[owner]) || emptyFinance, day)
   }
   const promotedIds = new Set(Object.values(financeByEmail).flatMap(state => hasPlan(state, 'lender', today) ? state.promoted : []))
-  const publishCopies = (drafts: ListingDraft[]) => {
-    const ownerId = myListings[0]?.owner?.id ?? crypto.randomUUID()
-    const published = drafts.map(book => catalog.add({ ...book, owner: book.owner ? { ...book.owner, id: ownerId } : undefined }))
-    setListings(current => [...current, ...published.map(book => ({ email: readerKey, book }))])
-    updateData(value => published.reduce((current, book) => addActivity(current, book.title, 'Listing published', href(listingPath(book))), value))
-    setToast(published.length === 1 ? 'Listing published.' : `${published.length} listings published.`)
+  const publishCopy = async (draft: ListingDraft, status: 'available' | 'draft' = 'available', photos: Parameters<typeof marketplace.create>[2] = {}) => {
+    const book = await marketplace.create(draft, status, photos)
+    market.updateBook(book)
+    setToast(status === 'draft' ? 'Draft saved.' : 'Listing published.')
   }
-  const updateListing = (book: Book, verb: string) => {
-    const original = myListings.find(item => item.id === book.id)
-    if (!original || (verb === 'Listing updated' && listingHasOpenRental(book.id, rentalStore.current))) return
-    catalog.update(book)
-    setListings(current => current.map(item => item.book.id === book.id ? { ...item, book } : item))
-    updateData(value => addActivity(value, book.title, verb, href('/account/listings')))
-    setToast(`${verb}.`)
+  const updateListing = async (book: Book, verb: string) => {
+    if (listingHasOpenRental(book.id, rentalStore.current)) return 'Close the open rental before changing this listing.'
+    try {
+      const target = verb === 'Listing published' || verb === 'Listing resumed' ? 'available' : verb === 'Listing paused' ? 'unavailable' : undefined
+      market.updateBook(await marketplace.update(book, target))
+      setToast(verb + '.')
+    } catch (error) { return error instanceof Error ? error.message : 'Could not update the listing.' }
   }
-  const deleteListing = (book: Book) => {
-    if (!myListings.some(item => item.id === book.id) || listingHasOpenRental(book.id, rentalStore.current)) return
-    catalog.remove(book.id)
-    if (finance.promoted.includes(book.id)) updateFinance(current => ({ ...current, promoted: current.promoted.filter(id => id !== book.id) }))
-    setListings(current => current.filter(item => item.book.id !== book.id))
-    setDataByEmail(previous => Object.fromEntries(Object.entries(previous).map(([key, value]) => {
-      const updated = { ...value, saved: value.saved.filter(id => id !== book.id) }
-      return [key, key === readerKey ? addActivity(updated, book.title, 'Listing deleted', href('/account/listings')) : updated]
-    })))
-    setToast('Listing deleted.')
+  const deleteListing = async (book: Book) => {
+    if (listingHasOpenRental(book.id, rentalStore.current)) return 'Close the open rental before deleting this listing.'
+    try {
+      await marketplace.delete(book)
+      market.removeBook(book.id)
+      if (finance.promoted.includes(book.id)) updateFinance(current => ({ ...current, promoted: current.promoted.filter(id => id !== book.id) }))
+      setToast('Listing deleted.')
+    } catch (error) { return error instanceof Error ? error.message : 'Could not delete the listing.' }
   }
   const rentalView: Role = params.get('view') === 'lender' ? 'lender' : 'borrower'
   const actOnRental = (id: string, role: Role, command: Command) => {
@@ -468,14 +481,7 @@ export default function App() {
         setSuspendedPeers(previous => command.suspended ? [...previous, command.id] : previous.filter(id => id !== command.id))
         break
       }
-      case 'listing.remove': {
-        const target = catalog.list().find(book => book.id === command.id)
-        if (!target) return 'This copy is no longer in the catalog.'
-        catalog.remove(target.id)
-        setRemovedListings(previous => [target, ...previous])
-        setListings(previous => previous.filter(item => item.book.id !== target.id))
-        break
-      }
+      case 'listing.remove': return 'Persistent listings must be updated by their owner.'
       case 'post.moderate':
         if (!updateCommunity(demoPerson, { kind: 'moderate', id: command.id, decision: command.decision })) return 'This report no longer allows that action.'
         break
@@ -508,7 +514,6 @@ export default function App() {
   const authPath = authPaths.find(route => route === path) as AuthPath | undefined
   const next = validNext(params.get('next'))
   const category = categories.find(item => item === params.get('category')) ?? 'All books'
-  const catalogBooks = catalog.list()
   const communityRoute = path === '/community' || path.startsWith('/community/')
   const myClubs = community.clubs.filter(club => club.members.includes(communityViewer))
   const circles = myClubs.map(club => club.name)
@@ -637,12 +642,13 @@ export default function App() {
   const recommendations = catalogBooks.filter(book => !book.paused && book.availability === 'Available' && !saved.has(book.id) && !myListings.some(item => item.id === book.id) && !reservationConflict(rentals, book.id, today, addDays(today, book.minDays)))
     .sort((a, b) => recommendationScore(b) - recommendationScore(a) || b.popularity - a.popularity)
   const recommended = [...new Set(recommendations.map(book => book.workId))].slice(0, readerPlus ? 6 : 3).flatMap(id => recommendations.find(book => book.workId === id) ?? [])
-  const detail = path.startsWith('/books/') ? catalogBooks.find(book => listingPath(book) === path) : undefined
+  const detail = detailId ? market.detail?.book ?? myListings.find(book => book.id === detailId && book.paused) : undefined
   const heroBook = catalogBooks.find(book => book.id === 'midnight') ?? catalogBooks[0]
   const featuredBooks = ['money', 'midnight', 'habits', 'small'].flatMap(id => catalogBooks.filter(book => book.id === id && !book.paused))
   const gateAccount = account && path !== membershipPath && !reader?.profile
   const listingDraft = path === '/account/listings' && reader?.profile ? loadDraft(reader.id, reader.profile) : null
   const ownVerification = verification.find(v => v.email === readerKey)
+  const accountSource = path === '/account/listings' ? market.mine : path === '/account/bookshelf' ? market.wishlist : undefined
   if ((authPath || isAdmin || gateAccount) && sessionCheck !== 'ready') return <main className={`${wrap} py-9`}>
     {sessionCheck === 'checking' ? <Skeleton label="Checking your session"/> : <>
       <ErrorState message="Could not check your session. Try again."/>
@@ -660,8 +666,11 @@ export default function App() {
     <a href="#main" onClick={event => { event.preventDefault(); document.getElementById('main')?.focus() }} className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:bg-white focus:p-3">Skip to content</a>
     <Header path={path} reader={reader} unread={unread} onSearch={() => { setDraft(search); setMenu('search') }} onMenu={setMenu}/>
     <main id="main" tabIndex={-1} className="flex-1 focus:outline-none">
-      {path === '/' ? <Landing signedIn={Boolean(reader)} featured={<BookGrid books={featuredBooks} featured {...actions}/>} onSearch={searchBooks} onOpenModel={() => openBook(heroBook, true)}/> :
-        path === '/marketplace' ? <Marketplace key={location} actions={actions} search={search} onSearch={updateSearch} initialCategory={category} profile={reader?.profile ?? null} promoted={promotedIds} recentSearches={recentSearches} clearHistory={() => setRecentSearches([])} viewed={recentViews.flatMap(book => catalogBooks.find(item => item.id === book.id && !item.paused) ?? [])}/> :
+      {path === '/' && market.publicList.error && <div className={`${wrap} pt-4`}><ErrorState message={market.publicList.error}/><Action className="mt-2" onClick={market.publicList.retry}>Retry marketplace</Action></div>}
+      {reader && accountSource?.partial && <p className={`${wrap} py-3 text-sm text-muted`}>Showing the first 500 records.</p>}
+      {reader && accountSource?.error && <div className={`${wrap} pt-4`}><ErrorState message={accountSource.error}/><Action className="mt-2" onClick={accountSource.retry}>Retry</Action></div>}
+      {path === '/' ? <Landing signedIn={Boolean(reader)} featured={<BookGrid books={featuredBooks} featured {...actions}/>} onSearch={searchBooks} onOpenModel={() => heroBook ? openBook(heroBook, true) : navigate('/marketplace')}/> :
+        path === '/marketplace' ? <Marketplace key={location} actions={actions} search={search} onSearch={updateSearch} initialCategory={category} source={market.publicList} profile={reader?.profile ?? null} promoted={promotedIds} recentSearches={recentSearches} clearHistory={() => setRecentSearches([])} viewed={recentViews.flatMap(book => catalogBooks.find(item => item.id === book.id && !item.paused) ?? [])}/> :
         path === '/concierge' ? <Concierge key={readerKey} history={conciergeHistory[readerKey] ?? []}
           context={{ inventory: catalogBooks, today, city: reader?.profile?.city ?? '', rates: ratesFor, reserved: (book, start, end) => reservationConflict(rentalStore.current, book.id, start, end) }}
           onTurn={turn => setConciergeHistory(state => ({ ...state, [readerKey]: [...(state[readerKey] ?? []).filter(item => item.id !== turn.id), turn] }))}
@@ -685,13 +694,15 @@ export default function App() {
               updateRentals([rental, ...rentalStore.current]); setToast('Rental request saved in this session.'); navigate(rentalHref(rental.id, 'borrower').slice(1))
             } catch (error) { return error instanceof Error ? error.message : 'Unable to request this rental.' }
           }}/> :
+        detailId ? <div className={wrap + ' py-9'}>{market.detail?.error ? <><ErrorState message={market.detail.error}/><Action className="mt-3" onClick={market.retryDetail}>Retry listing</Action></> : <Skeleton label="Loading listing"/>}</div> :
         authPath ? <AuthPages key={location} path={authPath} reader={reader} next={next} resetComplete={params.get('reset') === 'success'} emailVerified={params.get('verified') === 'success'} navigate={navigate} onSession={setSession}/> :
         communityRoute ? <CommunityHub key={location} social={social} path={path} query={params.get('q') ?? ''} campus={reader?.profile?.institution ?? ''}/> :
         path === membershipPath && !reader?.profile ? <div className={`${wrap} py-9 sm:py-12`}><MembershipWorkspace account={emptyFinance} today={today} email="" profileReady={false} signedIn={Boolean(reader)} onAction={managePlan}/></div> :
         gateAccount ? <div className={`${wrap} py-9`}><PageTitle label={account.label} description={account.description} tag="Reader workspace"/><div className="mt-5"><Empty title={reader ? 'Complete your reader profile' : 'Sign in to your BookLoop account'}>
           <p>One account lets you borrow books and lend from your own shelf.</p><div className="mt-3 flex flex-wrap justify-center gap-2"><ActionLink variant="primary" href={withNext(reader ? '/onboarding' : '/signin', location)}>{reader ? 'Set up profile' : 'Sign In'} <ArrowRight size={17}/></ActionLink>{!reader && <ActionLink variant="secondary" href={withNext('/signup', location)}>Get Started</ActionLink>}</div>
         </Empty></div></div> :
-        path === listPath && reader?.profile ? <ListingForm key={reader.id} profile={reader.profile} email={reader.id} inventory={catalogBooks} lenderBps={accountRates(emptyFinance, finance, today).lenderBps} onPublish={book => { publishCopies([book]); navigate('/account/listings') }}/> :
+        path === listPath && reader?.profile ? <ListingForm key={reader.id} profile={reader.profile} email={reader.id} inventory={catalogBooks} lenderBps={accountRates(emptyFinance, finance, today).lenderBps} onPublish={async (book, status, photos) => { await publishCopy(book, status, photos); navigate('/account/listings' + (status === 'draft' ? '?tab=Draft' : '')) }}/> :
+        reader && accountSource?.loading ? <div className={`${wrap} py-9`}><Skeleton label="Loading your account records"/></div> :
         account ? <Workspace path={path} reader={reader} counts={{ '/account/notifications': unread, '/account/messages': unreadMessages }}>{!['/account', '/account/trust', '/account/disputes'].includes(path) && !financePaths.includes(path) && <PageTitle label={account.label} description={account.description} tag="Reader workspace"/>}
           {path === '/account' && reader?.profile ? <ReaderDashboard profile={reader.profile} email={reader.email} summary={summary} read={prefs.read} books={recommended} actions={actions} notices={notices} timeline={timeline} onRead={markRead} plus={readerPlus}/> :
             path === '/account/bookshelf' ? <Bookshelf key={readerKey} tab={params.get('tab')} entries={data.reading} goal={data.goal} wishlist={savedBooks} owned={myListings} catalogBooks={catalogBooks} actions={actions} signedIn={Boolean(reader?.profile)} clearWishlist={() => setConfirm(true)} plus={readerPlus}
@@ -699,7 +710,7 @@ export default function App() {
               saveEntry={entry => { updateData(value => ({ ...value, reading: value.reading.some(item => item.id === entry.id) ? value.reading.map(item => item.id === entry.id ? entry : item) : [...value.reading, entry] })); setToast('Bookshelf updated.'); navigate(`/account/bookshelf?tab=${encodeURIComponent(entry.status)}`) }}
               removeEntry={id => { updateData(value => ({ ...value, reading: value.reading.filter(item => item.id !== id) })); setToast('Reading entry removed.') }}/> :
             path === '/account/listings' && reader?.profile ? <Listings key={`${readerKey}:${draftRefresh}`} books={myListings} rentals={rentals} draft={listingDraft?.resumed ? listingDraft.draft : undefined} tab={params.get('tab')} views={listingViews} onSave={updateListing} onDelete={deleteListing}
-              pro={lenderPro} profile={reader.profile} promoted={promotedIds} onBulk={drafts => { if (!lenderPro) return 'Lender Pro is required for bulk listings.'; publishCopies(drafts); navigate('/account/listings') }}
+              pro={lenderPro} profile={reader.profile} promoted={promotedIds} onBulk={async drafts => { if (!lenderPro) return 'Lender Pro is required for bulk listings.'; try { for (const draft of drafts) await publishCopy(draft) } catch (error) { return error instanceof Error ? error.message : 'Some copies could not be published.' } }}
               onPromote={id => {
                 if (!lenderPro || !myListings.some(book => book.id === id && (finance.promoted.includes(id) || (!book.paused && book.availability === 'Available')))) return 'Only available listings can be promoted.'
                 return updateFinance(state => ({ ...state, promoted: state.promoted.includes(id) ? state.promoted.filter(item => item !== id) : [...state.promoted, id] }))
@@ -745,8 +756,8 @@ export default function App() {
         </>}
       </nav>
     </Dialog>}
-    {preview && <BookDialog key={preview.book.id} book={preview.book} startIn3D={preview.startIn3D} actions={actions} close={() => setPreview(null)} onOpenCopy={actions.open}/>}
-    {confirm && <Confirmation title="Clear your wishlist?" message="This removes all copies you’ve saved in this session." confirmLabel="Clear wishlist" onClose={() => setConfirm(false)} onConfirm={() => { updateData(value => addActivity({ ...value, saved: [] }, 'Wishlist cleared', 'All saved copies were removed', href('/account/bookshelf?tab=Wishlist'))); setConfirm(false); setToast('Wishlist cleared.') }} />}
+    {preview && <BookDialog key={preview.book.id} inventory={catalogBooks} book={catalogBooks.find(book => book.id === preview.book.id) ?? preview.book} startIn3D={preview.startIn3D} actions={actions} close={() => setPreview(null)} onOpenCopy={actions.open}/>}
+    {confirm && <Confirmation title="Clear your wishlist?" message="This removes the saved copies shown here from your account." confirmLabel="Clear wishlist" onClose={() => setConfirm(false)} onConfirm={() => void clearWishlist()}/>}
     <div role="status" className={toast ? 'fixed right-4 bottom-4 z-30 flex max-w-[calc(100%-2rem)] items-center gap-2 rounded-md bg-forest py-1 pl-4 pr-1 text-sm text-white shadow-lg' : 'sr-only'}>{toast && <><Check size={18}/>{toast}<IconButton label="Dismiss notification" onClick={() => setToast('')} className="text-white hover:bg-white/15"><X size={17}/></IconButton></>}</div>
   </div>
 }

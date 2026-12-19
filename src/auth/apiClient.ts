@@ -24,6 +24,10 @@ export function createAuthenticatedClient(baseUrl: string, accessToken: (refresh
       response = await send(true)
     }
     if (!response.ok) {
+      if ([400, 404, 409].includes(response.status)) {
+        const payload = await response.json().catch(() => null) as { error?: { message?: unknown } } | null
+        if (typeof payload?.error?.message === 'string') throw new ApiError(response.status, payload.error.message)
+      }
       throw new ApiError(response.status, response.status === 401 ? 'Your session expired. Sign in again.'
         : response.status === 403 ? 'Your account does not have access to this service.' : 'The account service is unavailable. Try again.')
     }

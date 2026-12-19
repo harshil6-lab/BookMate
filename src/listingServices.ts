@@ -59,7 +59,7 @@ export const imageService: ListingImageService = {
 }
 
 export function newDraft(profile: ReaderProfile): WizardDraft {
-  return { title: '', subtitle: '', author: '', isbn: '', publisher: '', edition: '', year: '', language: 'English', category: '', description: '', pages: '', binding: 'Paperback', dimensions: '',
+  return { title: '', subtitle: '', author: '', isbn: '', publisher: '', edition: '', year: '', language: '', category: '', description: '', pages: '', binding: '', dimensions: '',
     grade: '', highlighting: false, handwriting: false, coverDamage: false, missingPages: false, other: '', conditionNotes: '', photos: {}, thickness: 1,
     value: '', rate: '', deposit: '0', min: '1', max: '14', late: '0', free: false, extension: 'By request before the return date', cancellation: 'Free cancellation before handover',
     blocked: [], city: profile.city, campus: profile.institution, pickup: '', handover: 'Meet at a public pickup point', delivery: false, deliveryFee: '0', deliveryArea: '' }

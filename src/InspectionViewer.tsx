@@ -6,9 +6,9 @@ import { Action } from './publicUi'
 import { IconButton } from './ui'
 
 export function DetailPhoto({ src, label, className = '' }: { src: string; label: string; className?: string }) {
-  const [failed, setFailed] = useState(false)
-  return failed ? <span role="img" aria-label={`${label}: image unavailable`} className={`${className} grid place-items-center bg-mosswash text-forest`}><ImageOff size={25}/></span>
-    : <img src={src} alt={label} draggable={false} onError={() => setFailed(true)} className={className}/>
+  const [failed, setFailed] = useState<string>()
+  return failed === src ? <span role="img" aria-label={`${label}: image unavailable`} className={`${className} grid place-items-center bg-mosswash text-forest`}><ImageOff size={25}/></span>
+    : <img src={src} alt={label} draggable={false} onError={() => setFailed(src)} className={className}/>
 }
 
 const views = [['Front', -18, -7], ['Back', 164, -7], ['Spine', 75, -6], ['Page edges', -76, -11]] as const
@@ -65,8 +65,11 @@ export default function InspectionViewer({ book }: { book: Book }) {
     }
   }
   const endPointer = (event: PointerEvent<HTMLDivElement>) => { points.current.delete(event.pointerId); if (!points.current.size) setDragging(false) }
+  const proportions = book.dimensions
   const depth = (paperback ? 1.35 : 1.9) * (media?.thickness ?? 1)
-  const attrs = { '--cover': book.cover, '--cover-ink': book.coverInk, '--depth': `${depth}rem`, '--half': `${depth / 2}rem` } as CSSProperties
+  const physicalDepth = proportions ? `clamp(.2rem, ${proportions.depthCm / proportions.heightCm * 79}cqh, 6rem)` : `${depth}rem`
+  const attrs = { '--cover': book.cover, '--cover-ink': book.coverInk, '--depth': physicalDepth, '--half': 'calc(var(--depth) / 2)',
+    aspectRatio: proportions ? clamp(proportions.widthCm / proportions.heightCm, .25, 1.6) : .68 } as CSSProperties
   async function fullscreen() {
     if (document.fullscreenElement) { await document.exitFullscreen(); setNative(false); return }
     const host = stage.current
@@ -87,10 +90,10 @@ export default function InspectionViewer({ book }: { book: Book }) {
         if (['+', '=', '-'].includes(event.key)) { zoom(event.key === '-' ? -.15 : .15); return }
         setActive(''); setPose(p => ({ ...p, yaw: (p.yaw + (event.key === 'ArrowLeft' ? -15 : event.key === 'ArrowRight' ? 15 : 0)) % 360, pitch: clamp(p.pitch + (event.key === 'ArrowUp' ? -6 : event.key === 'ArrowDown' ? 6 : 0), -45, 45) }))
       }}
-      className={`absolute inset-x-0 top-12 bottom-16 grid select-none place-items-center focus-visible:-outline-offset-4 ${support ? `touch-none [perspective:950px] ${dragging ? 'cursor-grabbing' : 'cursor-grab'}` : ''}`}>
+      className={`absolute inset-x-0 top-12 bottom-16 grid select-none place-items-center [container-type:size] focus-visible:-outline-offset-4 ${support ? `touch-none [perspective:950px] ${dragging ? 'cursor-grabbing' : 'cursor-grab'}` : ''}`}>
       <div aria-hidden="true" className="pointer-events-none absolute bottom-[9%] h-6 w-[34%] rounded-[50%] bg-[#332718]/35 blur-lg"/>
       {!support ? <div className="grid h-[76%] w-40 place-items-center overflow-hidden rounded-md bg-forest text-paper">{media?.front ? <DetailPhoto src={media.front} label="Front cover" className="size-full object-cover"/> : <span className="px-4 text-center font-editorial">{book.title}</span>}</div> :
-        <div aria-hidden="true" style={{ ...attrs, transform: `rotateX(${pose.pitch}deg) rotateY(${pose.yaw}deg) scale(${pose.zoom})` }} className={`relative aspect-[.68] h-[79%] max-h-[27rem] [transform-style:preserve-3d] ${dragging ? '' : 'motion-safe:transition-transform motion-safe:duration-300'}`}>
+        <div aria-hidden="true" style={{ ...attrs, transform: `rotateX(${pose.pitch}deg) rotateY(${pose.yaw}deg) scale(${pose.zoom})` }} className={`relative h-[79%] max-h-[27rem] max-w-[85%] [transform-style:preserve-3d] ${dragging ? '' : 'motion-safe:transition-transform motion-safe:duration-300'}`}>
           <div className={`${coverFace} [transform:translateZ(var(--half))] ${paperback ? 'shadow-[inset_3px_0_5px_#0003]' : 'border-2'}`}>
             {media?.front ? <DetailPhoto src={media.front} label="Front cover texture" className="size-full object-fill"/> : <div className="m-[6%] flex h-[91%] flex-col items-center justify-around border border-current px-2 text-center"><p className="font-editorial text-lg leading-tight font-bold [overflow-wrap:anywhere] sm:text-2xl">{book.title}</p><BookOpen size={32}/><p className="text-sm font-medium">{book.author}</p></div>}
           </div>

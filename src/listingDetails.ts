@@ -14,19 +14,19 @@ const sampleMedia: InspectionMedia = {
   front: '/images/texture-front.webp', back: '/images/texture-back.webp',
   photos: ['Front cover', 'Back cover', 'Corner wear', 'Interior pages'].map((label, index) => ({ label, src: `/images/inspection-${index}.webp` })),
 }
-export const isSample = (book: Book) => book.id === 'money'
+export const isSample = (book: Book) => book.version === undefined && book.id === 'money'
 export const getMedia = (book: Book) => book.inspection ?? (isSample(book) ? sampleMedia : undefined)
 export const lenderName = (book: Book) => book.owner?.name ?? (sampleLender.listingIds.includes(book.id) ? sampleLender.name : unavailable)
 
 export function bookFacts(book: Book): [string, string][] {
-  const sample = book.isbn === '9780857197689'
+  const sample = book.version === undefined && book.isbn === '9780857197689'
   const meta = book.metadata
   return [
     ['ISBN-10', meta?.isbn10 || (sample && !meta ? '0857197681' : unavailable)], ['ISBN-13', book.isbn || unavailable],
     ['Publisher', meta?.publisher || (sample && !meta ? 'Harriman House' : unavailable)], ['Publication year', meta?.year || (sample && !meta ? '2020' : unavailable)],
     ['Edition', book.edition === 'Not specified' ? unavailable : book.edition], ['Language', book.language === 'Not specified' ? unavailable : book.language],
     ['Genre', book.genre || unavailable], ['Academic subject', book.subject || unavailable],
-    ['Pages', meta?.pages || (sample && !meta ? '256' : unavailable)], ['Binding', book.binding], ['Physical dimensions', meta?.dimensions || unavailable],
+    ['Pages', meta?.pages || (sample && !meta ? '256' : unavailable)], ['Binding', book.binding || unavailable], ['Physical dimensions', meta?.dimensions || unavailable],
     ['Intended audience', sample ? 'General readers interested in personal finance' : unavailable], ['Original book value', meta?.originalValue === undefined ? unavailable : `₹${meta.originalValue.toLocaleString('en-IN')}`],
   ]
 }

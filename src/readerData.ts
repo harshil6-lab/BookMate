@@ -17,6 +17,9 @@ export const inCustody = (r: Rental) => ['ACTIVE', 'RETURN_REQUESTED', 'OVERDUE'
   || (r.status === 'DISPUTED' && ['ACTIVE', 'RETURN_REQUESTED', 'OVERDUE'].includes(r.dispute?.previous ?? ''))
 export const listingTabs = ['Published', 'Rented', 'Reserved', 'Unavailable', 'Draft'] as const
 export function listingTab(book: Book, rentals: Rental[]) {
+  if (book.listingStatus === 'draft') return 'Draft'
+  if (book.listingStatus === 'reserved') return 'Reserved'
+  if (book.listingStatus === 'rented') return 'Rented'
   const related = rentals.filter(r => r.book.id === book.id)
   if (related.some(inCustody)) return 'Rented'
   if (related.some(r => ['ACCEPTED', 'AWAITING_PAYMENT', 'PAID', 'READY_FOR_HANDOVER'].includes(r.status)

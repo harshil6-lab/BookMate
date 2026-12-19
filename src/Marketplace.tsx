@@ -1,7 +1,7 @@
 import { ArrowRight, ArrowUpRight, BookOpen, ChevronDown, Clock3, Code2, GraduationCap, Heart, LayoutGrid, List, MapPin, Search, SlidersHorizontal, Sparkles, X } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ReaderProfile } from './authService'
-import { catalog, categories, cities, defaultFilters, distanceFrom, inr, sortOptions, type Book, type CatalogQuery, type Category, type MarketFilters, type MarketSort } from './catalog'
+import { searchInventory, categories, cities, defaultFilters, distanceFrom, inr, sortOptions, type Book, type Category, type MarketFilters, type MarketSort } from './catalog'
 import MarketBookCard, { type MarketActions } from './MarketBookCard'
 import { Action, ActionLink, pageWidth, routeHref } from './publicUi'
 import { Dialog, Empty, ErrorState, fieldClass, IconButton, Skeleton } from './ui'
@@ -23,13 +23,15 @@ function ShelfDrawing() {
   </svg>
 }
 
-function MarketSearch({ value, recent, onSubmit, onClear }: { value: string; recent: string[]; onSubmit: (value: string) => void; onClear: () => void }) {
+function MarketSearch({ inventory, value, recent, onSubmit, onClear }: { inventory: Book[]; value: string; recent: string[]; onSubmit: (value: string) => void; onClear: () => void }) {
   const [draft, setDraft] = useState(value)
   const [expanded, setExpanded] = useState(false)
   const [active, setActive] = useState(-1)
   const input = useRef<HTMLInputElement>(null)
   const justSubmitted = draft === value
-  const options = draft.trim() && !justSubmitted ? catalog.suggest(draft).map(item => ({ value: item.title, caption: item.author })) : recent.map(term => ({ value: term, caption: '' }))
+  const options = draft.trim() && !justSubmitted
+    ? [...new Map(searchInventory(inventory, { text: draft, filters: defaultFilters, sort: 'relevance', origin: '' }).map(item => [item.workId, { value: item.title, caption: item.author }])).values()].slice(0, 5)
+    : recent.map(term => ({ value: term, caption: '' }))
   const open = expanded && options.length > 0
   function commit(term: string) {
     setDraft(term.trim()); setExpanded(false); setActive(-1); onSubmit(term)
@@ -115,21 +117,6 @@ function Filters({ filters: f, update, inventory }: { filters: MarketFilters; up
   </>
 }
 
-function useListings(query: CatalogQuery, invalid: boolean) {
-  const [retry, setRetry] = useState(0)
-  const [result, setResult] = useState(() => ({ query, books: catalog.search(query), error: '', retry: 0 }))
-  const loading = result.query !== query || result.retry !== retry
-  useEffect(() => {
-    if (!loading || invalid) return
-    const controller = new AbortController()
-    catalog.load(query, controller.signal).then(books => setResult({ query, books, error: '', retry })).catch(() => {
-      if (!controller.signal.aborted) setResult({ query, books: [], error: 'Listings couldn’t be loaded. Try again to refresh the marketplace.', retry })
-    })
-    return () => controller.abort()
-  }, [query, retry, loading, invalid])
-  return { ...result, loading, retryLoad: () => setRetry(value => value + 1) }
-}
-
 function jump(id: string) {
   const target = document.getElementById(id)
   target?.scrollIntoView({ block: 'start' })
@@ -149,7 +136,7 @@ function suggestionsFor(books: Book[], profile: ReaderProfile | null, actions: M
   return { personalized: interests.size > 0 || Boolean(profile?.city), books: candidates.filter((book, index) => index === candidates.findIndex(other => other.workId === book.workId)).slice(0, 3) }
 }
 
-export default function Marketplace({ actions, search, onSearch, initialCategory, recentSearches, clearHistory, viewed, profile, promoted }: { actions: MarketActions; search: string; onSearch: (value: string) => void; initialCategory: Category; recentSearches: string[]; clearHistory: () => void; viewed: Book[]; profile: ReaderProfile | null; promoted: ReadonlySet<string> }) {
+export default function Marketplace({ actions, search, onSearch, initialCategory, recentSearches, clearHistory, viewed, profile, promoted, source }: { actions: MarketActions; search: string; onSearch: (value: string) => void; initialCategory: Category; recentSearches: string[]; clearHistory: () => void; viewed: Book[]; profile: ReaderProfile | null; promoted: ReadonlySet<string>; source: { books: Book[]; loading: boolean; error: string; retry: () => void; partial: boolean } }) {
   const [filters, setFilters] = useState<MarketFilters>({ ...defaultFilters, category: initialCategory })
   const [sort, setSort] = useState<MarketSort>('relevance')
   const [origin, setOrigin] = useState(profile?.city && cities.includes(profile.city) ? profile.city : 'Bengaluru')
@@ -159,10 +146,10 @@ export default function Marketplace({ actions, search, onSearch, initialCategory
   const query = useMemo(() => ({ text: search, filters, sort, origin }), [search, filters, sort, origin])
   const badRange = (min: string, max: string) => [min, max].some(value => Number(value) < 0) || Boolean(min && max && Number(min) > Number(max))
   const invalid = badRange(filters.priceMin, filters.priceMax) || badRange(filters.depositMin, filters.depositMax)
-  const { books, loading, error, retryLoad } = useListings(query, invalid)
+  const { books: inventory, loading, error, retry: retryLoad } = source
+  const books = useMemo(() => searchInventory(inventory, query), [inventory, query])
   const isPromoted = (book: Book) => book.availability === 'Available' && !book.paused && promoted.has(book.id)
   const ordered = sort === 'relevance' ? [...books].sort((a, b) => Number(isPromoted(b)) - Number(isPromoted(a))) : books
-  const inventory = catalog.list()
   const recommended = suggestionsFor(inventory, profile, actions, viewed)
   const active = (Object.keys(filters) as (keyof MarketFilters)[]).filter(key => filters[key] !== defaultFilters[key])
   const update = <K extends keyof MarketFilters>(key: K, value: MarketFilters[K]) => {
@@ -185,7 +172,7 @@ export default function Marketplace({ actions, search, onSearch, initialCategory
         </div>
         <a href={routeHref('/account/bookshelf?tab=Wishlist')} className="hidden min-h-11 shrink-0 items-center gap-2 rounded-md border border-paper/40 bg-forest px-3 text-sm font-semibold hover:bg-[#245548] sm:inline-flex"><Heart size={16}/> Wishlist <span className="rounded-full bg-paper px-1.5 text-xs font-bold text-forest">{actions.saved.size}</span></a>
       </div>
-      <MarketSearch key={search === '' ? 'empty-search' : 'market-search'} value={search} recent={recentSearches} onSubmit={term => { setLimit(pageSize); onSearch(term.trim()) }} onClear={clearHistory}/>
+      <MarketSearch inventory={inventory} key={search === '' ? 'empty-search' : 'market-search'} value={search} recent={recentSearches} onSubmit={term => { setLimit(pageSize); onSearch(term.trim()) }} onClear={clearHistory}/>
     </section>
     <nav aria-label="Marketplace categories" className="mt-4 flex flex-wrap gap-2 border-b border-rule pb-4">
       {categoryNav.map((item, index) => { const Icon = icons[index]; const selected = filters.category === item; return <button type="button" key={item} aria-pressed={selected} onClick={() => update('category', item)} className={`inline-flex min-h-11 items-center gap-2 rounded-md border px-3 text-sm font-semibold transition-colors ${selected ? 'border-forest bg-forest text-white' : 'border-rule bg-white/55 text-forest hover:border-forest/40 hover:bg-mosswash'}`}>{Icon && <Icon size={16} aria-hidden="true"/>}{item === 'Competitive Exams' ? 'Exam prep' : item}</button> })}
@@ -197,7 +184,7 @@ export default function Marketplace({ actions, search, onSearch, initialCategory
       <section aria-labelledby="results-title" className="min-w-0">
         <div className="mb-4 flex flex-wrap items-end justify-between gap-x-4 gap-y-2.5">
           <div className="min-w-0"><h2 id="results-title" className="font-editorial text-3xl font-semibold tracking-tight text-forest">{searchTerm ? 'Search results' : 'Explore the shelves'}</h2>
-            <p role="status" className="mt-1 text-sm text-muted [overflow-wrap:anywhere]">{invalid ? 'Check your filter ranges' : loading ? 'Updating listings…' : error ? 'Listings unavailable' : `${books.length} ${books.length === 1 ? 'listing' : 'listings'} found${searchTerm ? ` for “${searchTerm}”` : ''}`}</p>
+            <p role="status" className="mt-1 text-sm text-muted [overflow-wrap:anywhere]">{invalid ? 'Check your filter ranges' : loading ? 'Updating listings…' : error ? 'Listings unavailable' : `${books.length} ${books.length === 1 ? 'listing' : 'listings'} found${searchTerm ? ` for “${searchTerm}”` : ''}${source.partial ? ' in the latest 500 listings' : ''}`}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Action variant="secondary" onClick={() => setDrawer(true)} aria-haspopup="dialog" className="md:hidden"><SlidersHorizontal size={16}/> Filters{active.length > 0 && ` (${active.length})`}</Action>

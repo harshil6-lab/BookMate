@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
-Description: BookMate HTTP API with public health and Cognito-authenticated identity
+Description: BookMate HTTP API with persistent marketplace, Cognito identity, and private photographs
 Metadata:
   AWSToolsMetrics:
     AWSAgentToolkit: aws-cloudformation@3
@@ -21,6 +21,232 @@ Parameters:
     AllowedValues: [1, 3, 5, 7, 14, 30]
 
 Resources:
+  UsersTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Stores persistent BookMate users with on-demand billing.
+        must: Retain data and use key-based access patterns.
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+        RecoveryPeriodInDays: 7
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+      Tags:
+        - Key: Project
+          Value: BookMate
+        - Key: Stage
+          Value: !Ref StageName
+
+  BooksTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Stores persistent BookMate books with on-demand billing.
+        must: Retain data and use key-based access patterns.
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+        RecoveryPeriodInDays: 7
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+        - AttributeName: bookCatalog
+          AttributeType: S
+        - AttributeName: bookOrder
+          AttributeType: S
+        - AttributeName: isbn
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: BookCatalog
+          KeySchema:
+            - AttributeName: bookCatalog
+              KeyType: HASH
+            - AttributeName: bookOrder
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: ByIsbn
+          KeySchema:
+            - AttributeName: isbn
+              KeyType: HASH
+            - AttributeName: bookOrder
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      Tags:
+        - Key: Project
+          Value: BookMate
+        - Key: Stage
+          Value: !Ref StageName
+
+  ListingsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Stores persistent BookMate listings with on-demand billing.
+        must: Retain data and use key-based access patterns.
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+        RecoveryPeriodInDays: 7
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+        - AttributeName: ownerId
+          AttributeType: S
+        - AttributeName: listingOrder
+          AttributeType: S
+        - AttributeName: marketAvailability
+          AttributeType: S
+        - AttributeName: marketCategory
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: ByOwner
+          KeySchema:
+            - AttributeName: ownerId
+              KeyType: HASH
+            - AttributeName: listingOrder
+              KeyType: RANGE
+          Projection:
+            ProjectionType: KEYS_ONLY
+        - IndexName: ByAvailability
+          KeySchema:
+            - AttributeName: marketAvailability
+              KeyType: HASH
+            - AttributeName: listingOrder
+              KeyType: RANGE
+          Projection:
+            ProjectionType: KEYS_ONLY
+        - IndexName: ByCategory
+          KeySchema:
+            - AttributeName: marketCategory
+              KeyType: HASH
+            - AttributeName: listingOrder
+              KeyType: RANGE
+          Projection:
+            ProjectionType: KEYS_ONLY
+      Tags:
+        - Key: Project
+          Value: BookMate
+        - Key: Stage
+          Value: !Ref StageName
+
+  WishlistsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Stores persistent BookMate wishlists with on-demand billing.
+        must: Retain data and use key-based access patterns.
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+        RecoveryPeriodInDays: 7
+      AttributeDefinitions:
+        - AttributeName: ownerId
+          AttributeType: S
+        - AttributeName: listingId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: ownerId
+          KeyType: HASH
+        - AttributeName: listingId
+          KeyType: RANGE
+      Tags:
+        - Key: Project
+          Value: BookMate
+        - Key: Stage
+          Value: !Ref StageName
+
+  BookImages:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Keeps temporary uploads separate from validated photographs and SAM artifacts.
+        must: Block public access and issue only short-lived, resource-scoped signatures.
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      VersioningConfiguration:
+        Status: Enabled
+      CorsConfiguration:
+        CorsRules:
+          - AllowedOrigins: !Ref AllowedOrigins
+            AllowedMethods: [GET, POST]
+            AllowedHeaders: [Content-Type]
+            MaxAge: 300
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireTemporaryUploads
+            Status: Enabled
+            Prefix: uploads/
+            ExpirationInDays: 1
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 1
+          - Id: RemoveTemporaryDeleteMarkers
+            Status: Enabled
+            Prefix: uploads/
+            ExpiredObjectDeleteMarker: true
+      Tags:
+        - Key: Project
+          Value: BookMate
+        - Key: Stage
+          Value: !Ref StageName
+
+  BookImagesSecureTransport:
+    Type: AWS::S3::BucketPolicy
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Enforces HTTPS for private photographs and uploads.
+        must: Keep the bucket private.
+    Properties:
+      Bucket: !Ref BookImages
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource: [!GetAtt BookImages.Arn, !Sub '${BookImages.Arn}/*']
+            Condition:
+              Bool:
+                'aws:SecureTransport': false
+
   ReaderUserPool:
     Type: AWS::Cognito::UserPool
     DeletionPolicy: Retain
@@ -136,7 +362,7 @@ Resources:
       StageName: !Ref StageName
       CorsConfiguration:
         AllowOrigins: !Ref AllowedOrigins
-        AllowMethods: [GET, OPTIONS]
+        AllowMethods: [GET, POST, PATCH, DELETE, OPTIONS]
         AllowHeaders: [Content-Type, Authorization]
         MaxAge: 600
       Auth:
@@ -237,7 +463,7 @@ Resources:
     Type: AWS::IAM::Role
     Metadata:
       com.aws.cloudformation.Context:
-        why: Allows only log writes for the identity function.
+        why: Grants the marketplace and identity handler access to its own tables and image prefixes.
         must: Cannot assign Cognito groups or read the user directory.
     Properties:
       AssumeRolePolicyDocument:
@@ -255,28 +481,59 @@ Resources:
               - Effect: Allow
                 Action: [logs:CreateLogStream, logs:PutLogEvents]
                 Resource: !GetAtt MeLogs.Arn
+        - PolicyName: marketplace-storage
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:PutItem]
+                Resource: !GetAtt UsersTable.Arn
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:UpdateItem]
+                Resource: !GetAtt BooksTable.Arn
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:BatchGetItem, dynamodb:PutItem, dynamodb:DeleteItem, dynamodb:ConditionCheckItem]
+                Resource: !GetAtt ListingsTable.Arn
+              - Effect: Allow
+                Action: [dynamodb:Query, dynamodb:PutItem, dynamodb:DeleteItem]
+                Resource: !GetAtt WishlistsTable.Arn
+              - Effect: Allow
+                Action: dynamodb:Query
+                Resource:
+                  - !GetAtt BooksTable.Arn
+                  - !GetAtt ListingsTable.Arn
+                  - !Sub '${BooksTable.Arn}/index/BookCatalog'
+                  - !Sub '${BooksTable.Arn}/index/ByIsbn'
+                  - !Sub '${ListingsTable.Arn}/index/ByOwner'
+                  - !Sub '${ListingsTable.Arn}/index/ByAvailability'
+                  - !Sub '${ListingsTable.Arn}/index/ByCategory'
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject]
+                Resource:
+                  - !Sub '${BookImages.Arn}/uploads/*'
+                  - !Sub '${BookImages.Arn}/images/*'
 
   MeFunction:
     Type: AWS::Serverless::Function
     Metadata:
       com.aws.cloudformation.Context:
-        why: Projects verified Cognito identity and server-resolved roles.
-        must: Requires a Cognito access token through the HTTP API JWT authorizer.
+        why: Serves identity, public marketplace reads and owner-authorized mutations.
+        must: Private routes require a verified Cognito access token and server-enforced ownership.
       BuildMethod: esbuild
       BuildProperties:
-        EntryPoints: [src/handlers/me.ts]
-        Format: esm
-        OutExtension: ['.js=.mjs']
+        EntryPoints: [src/handlers/marketplace.ts]
+        Format: cjs
+        OutExtension: ['.js=.cjs']
         Target: es2022
         Minify: true
         UseNpmCi: true
     Properties:
       FunctionName: !Sub '${AWS::StackName}-me'
       CodeUri: ../backend/
-      Handler: me.handler
+      Handler: marketplace.handler
       Runtime: nodejs22.x
-      MemorySize: 128
-      Timeout: 3
+      MemorySize: 512
+      Timeout: 25
       Role: !GetAtt MeExecutionRole.Arn
       LoggingConfig:
         LogFormat: JSON
@@ -286,6 +543,11 @@ Resources:
           ALLOWED_ORIGINS: !Join [',', !Ref AllowedOrigins]
           COGNITO_ISSUER: !Sub 'https://cognito-idp.${AWS::Region}.${AWS::URLSuffix}/${ReaderUserPool}'
           COGNITO_CLIENT_ID: !Ref ReaderSpaClient
+          USERS_TABLE: !Ref UsersTable
+          BOOKS_TABLE: !Ref BooksTable
+          LISTINGS_TABLE: !Ref ListingsTable
+          WISHLISTS_TABLE: !Ref WishlistsTable
+          BOOK_IMAGES_BUCKET: !Ref BookImages
       Events:
         GetMe:
           Type: HttpApi
@@ -293,6 +555,131 @@ Resources:
             ApiId: !Ref HttpApi
             Path: /me
             Method: GET
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        Books:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /books
+            Method: GET
+            PayloadFormatVersion: '2.0'
+        Book:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /books/{id}
+            Method: GET
+            PayloadFormatVersion: '2.0'
+        Marketplace:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /listings
+            Method: GET
+            PayloadFormatVersion: '2.0'
+        Listing:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /listings/{id}
+            Method: GET
+            PayloadFormatVersion: '2.0'
+        PublicProfile:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /users/{id}
+            Method: GET
+            PayloadFormatVersion: '2.0'
+        UpdateMe:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /me
+            Method: PATCH
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        Upload:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /me/uploads
+            Method: POST
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        MyListings:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /me/listings
+            Method: GET
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        CreateListing:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /listings
+            Method: POST
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        UpdateListing:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /listings/{id}
+            Method: PATCH
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        RemoveListing:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /listings/{id}
+            Method: DELETE
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        Wishlist:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /me/wishlist
+            Method: GET
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        AddWish:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /me/wishlist
+            Method: POST
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        RemoveWish:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /me/wishlist/{listingId}
+            Method: DELETE
             PayloadFormatVersion: '2.0'
             Auth:
               Authorizer: CognitoJwt
@@ -314,3 +701,13 @@ Outputs:
     Value: !Ref ReaderSpaClient
   AwsRegion:
     Value: !Ref AWS::Region
+  BookImagesBucketName:
+    Value: !Ref BookImages
+  UsersTableName:
+    Value: !Ref UsersTable
+  BooksTableName:
+    Value: !Ref BooksTable
+  ListingsTableName:
+    Value: !Ref ListingsTable
+  WishlistsTableName:
+    Value: !Ref WishlistsTable
