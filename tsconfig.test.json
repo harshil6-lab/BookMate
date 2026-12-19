@@ -1,11 +1,11 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "allowImportingTsExtensions": false,
+    "rewriteRelativeImportExtensions": true,
     "module": "CommonJS",
     "moduleResolution": "node",
     "noEmit": false,
-    "rootDir": "./src"
+    "rootDir": "."
   },
   "include": ["src/*.ts"]
 }

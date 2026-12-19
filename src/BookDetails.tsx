@@ -2,7 +2,7 @@ import { ArrowLeft, ArrowRight, BadgeCheck, Bell, BookOpen, CalendarDays, Chevro
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { inr, type Book } from './catalog'
 import InspectionViewer, { DetailPhoto } from './InspectionViewer'
-import { addDays, availabilityFor, bookFacts, calculateRental, dateKey, dateText, getMedia, isSample, lenderName, listingPath, sampleLender, unavailable, type RentalQuote } from './listingDetails'
+import { addDays, availabilityFor, businessDay, bookFacts, calculateRental, dateKey, dateText, getMedia, isSample, lenderName, listingPath, sampleLender, unavailable, type RentalQuote } from './listingDetails'
 import { Action, ActionLink, Field, kicker, pageWidth, routeHref, withNext } from './publicUi'
 import { Badge, Dialog, IconButton, fieldClass } from './ui'
 import { money, percent, type RentalRates } from './money'
@@ -70,13 +70,13 @@ function CopyShelf({ title, books, empty }: { title: string; books: Book[]; empt
   return <Section title={title}>{books.length ? <ul className="divide-y divide-rule">{books.map(book => <li key={book.id}><ActionLink href={routeHref(listingPath(book))} className="flex min-h-14 w-full justify-between gap-3 py-2"><span>{book.title}<span className="mt-0.5 block font-normal text-muted">{book.area}, {book.city} · {book.condition}</span></span><span className="flex shrink-0 items-center gap-2">{book.price ? `${inr.format(book.price)}/day` : 'Free'}<ArrowRight size={16}/></span></ActionLink></li>)}</ul> : <p className={body}>{empty}</p>}</Section>
 }
 
-type Props = { book: Book; books: Book[]; saved: boolean; toggleSaved: () => void; signInPath: string; signedIn: boolean; own: boolean; discussionCount: number; onRequest: (quote: RentalQuote) => string | void; reserved?: (start: string, end: string) => boolean; onMessage: () => string | undefined; watched: boolean; onWatch: () => void; onReport: (text: string) => void; rates: RentalRates }
-export default function BookDetails({ book, books, saved, toggleSaved, signInPath, signedIn, own, discussionCount, onRequest, reserved, onMessage, watched, onWatch, onReport, rates }: Props) {
-  const [today] = useState(() => dateKey(new Date()))
+type Props = { book: Book; books: Book[]; saved: boolean; toggleSaved: () => void; signInPath: string; signedIn: boolean; own: boolean; discussionCount: number; onQuote: (quote: RentalQuote) => Promise<RentalQuote>; onRequest: (quote: RentalQuote) => Promise<string | undefined>; reserved?: (start: string, end: string) => boolean; onMessage: () => string | undefined; watched: boolean; onWatch: () => void; onReport: (text: string) => void; rates: RentalRates }
+export default function BookDetails({ book, books, saved, toggleSaved, signInPath, signedIn, own, discussionCount, onQuote, onRequest, reserved, onMessage, watched, onWatch, onReport, rates }: Props) {
+  const [today] = useState(() => businessDay(new Date()))
   const sample = isSample(book)
   const subtitle = book.metadata?.subtitle || (!book.metadata && book.isbn === '9780857197689' ? sampleSubtitle : '')
   const delivery = book.terms?.delivery ?? (sample ? { fee: 35, area: 'near campus' } : undefined)
-  const rentable = book.availability === 'Available' && !book.paused && !own
+  const rentable = !book.paused && !own && Boolean(book.owner?.id)
   const [start, setStart] = useState(book.availability === 'Available' ? today : '')
   const [end, setEnd] = useState(book.availability === 'Available' ? addDays(today, Math.min(book.maxDays, Math.max(book.minDays, 7))) : '')
   const [month, setMonth] = useState(today)
@@ -86,12 +86,15 @@ export default function BookDetails({ book, books, saved, toggleSaved, signInPat
   const [contactError, setContactError] = useState('')
   const [text, setText] = useState('')
   const [notice, setNotice] = useState('')
+  const [serverQuote, setServerQuote] = useState<RentalQuote>()
+  const [busy, setBusy] = useState(false)
+  const bookable = { ...book, availability: 'Available' as const }
   const [budget, setBudget] = useState(book.price)
-  const estimate = calculateRental(book, today, start, end, method, rates)
+  const estimate = calculateRental(bookable, today, start, end, method, rates)
   const holding = Boolean(estimate.quote && reserved?.(start, end))
   const quote = holding ? undefined : estimate.quote
   const error = holding ? 'This copy is reserved for part of that range. Select different dates.' : estimate.error
-  const { last } = availabilityFor(book, today)
+  const { last } = availabilityFor(bookable, today)
   const lender = lenderName(book)
   const sampleProfile = lender === sampleLender.name
   const others = books.filter(item => item.id !== book.id && item.availability === 'Available' && !item.paused)
@@ -107,7 +110,18 @@ export default function BookDetails({ book, books, saved, toggleSaved, signInPat
     document.getElementById('rental-summary')?.scrollIntoView({ block: 'start' })
     document.getElementById('rental-start')?.focus({ preventScroll: true })
   }
-  const openRequest = () => quote ? open('request') : focusDates()
+  const openRequest = async () => {
+    if (!quote) return focusDates()
+    if (busy) return
+    open('request')
+    setServerQuote(undefined)
+    if (!signedIn) return
+    setBusy(true)
+    try { setServerQuote(await onQuote(quote)) }
+    catch (error) { setNotice(error instanceof Error ? error.message : 'Could not confirm this quote.') }
+    finally { setBusy(false) }
+  }
+  const shownQuote = serverQuote ?? quote
   const submitText = (event: FormEvent) => {
     event.preventDefault()
     if (text.trim().length < 8) { setNotice('Please enter a little more detail.'); return }
@@ -148,7 +162,7 @@ export default function BookDetails({ book, books, saved, toggleSaved, signInPat
         <div className="order-2 min-w-0"><InspectionViewer book={book}/></div>
         <div className="order-4 min-w-0 space-y-5 md:mt-5">
           <Gallery book={book}/>
-          <Availability book={book} today={today} start={start} end={end} month={month} setMonth={setMonth} onPick={pick} reserved={reserved}/>
+          <Availability book={bookable} today={today} start={start} end={end} month={month} setMonth={setMonth} onPick={pick} reserved={reserved}/>
           <Section title="About the book" icon={<BookOpen size={22}/>}>
             <p className={`mb-4 ${body}`}>{book.note || unavailable}</p>
             <Facts values={[['Subtitle', subtitle || unavailable], ...bookFacts(book)]}/>
@@ -191,10 +205,15 @@ export default function BookDetails({ book, books, saved, toggleSaved, signInPat
       <div className="min-w-0"><strong className="block text-sm text-forest">{quote ? money(quote.total) : book.price ? `${inr.format(book.price)} / day` : 'Free lending'}</strong><span className={body}>{quote ? 'Total incl. deposit' : book.paused ? 'Paused' : book.availability}</span></div>
       {rentable ? <Action className="shrink-0" onClick={openRequest}>{quote ? 'Request rental' : 'Select dates'} <ArrowRight size={16}/></Action> : <ActionLink variant="secondary" href={routeHref(own ? '/account/listings' : '/marketplace')}>{own ? 'My listings' : 'Browse books'}</ActionLink>}
     </div>
-    {modal === 'request' && quote && <Dialog title="Request this rental?" onClose={() => setModal(null)}>
-      <p className={body}>{book.title} · {quote.method} · {dateText(quote.start)} to {dateText(quote.end)}.</p><p className="mt-2 text-sm font-semibold text-forest">{money(quote.total)} estimated total, including {money(quote.deposit)} refundable deposit.</p><p className={`mt-2 ${body}`}>The lender reviews your request before sandbox checkout. Your fee rate is locked on request. No payment is taken now.</p>
+    {modal === 'request' && shownQuote && <Dialog title="Request this rental?" onClose={() => setModal(null)}>
+      <p className={body}>{book.title} · {shownQuote.method} · {dateText(shownQuote.start)} to {dateText(shownQuote.end)}.</p><p className="mt-2 text-sm font-semibold text-forest">{busy && !serverQuote ? 'Checking availability and fees…' : `${money(shownQuote.total)} ${serverQuote ? 'quoted' : 'estimated'} total, including ${money(shownQuote.deposit)} refundable deposit.`}</p><p className={`mt-2 ${body}`}>The lender reviews your request before sandbox checkout. Your fee rate is locked on request. No payment is taken now.</p>
       {notice && <p className={`mt-2 ${body}`} role="alert">{notice}</p>}
-      {signedIn ? <Action className="mt-4" onClick={() => { const issue = onRequest(quote); if (issue) setNotice(issue); else setModal(null) }}>Confirm request <ArrowRight size={16}/></Action> : <ActionLink className="mt-4" variant="primary" href={withNext(signInPath, listingPath(book))}>Sign in to request <ArrowRight size={16}/></ActionLink>}
+      {signedIn ? <Action className="mt-4" disabled={busy || !serverQuote} onClick={async () => {
+        if (!serverQuote) return
+        setBusy(true)
+        try { const issue = await onRequest(serverQuote); if (issue) setNotice(issue); else setModal(null) }
+        finally { setBusy(false) }
+      }}>Confirm request <ArrowRight size={16}/></Action> : <ActionLink className="mt-4" variant="primary" href={withNext(signInPath, listingPath(book))}>Sign in to request <ArrowRight size={16}/></ActionLink>}
     </Dialog>}
     {modal === 'share' && <Dialog title="Share this listing" onClose={() => setModal(null)}><Field id="listing-share-url" label="Listing link" readOnly value={url} onFocus={event => event.currentTarget.select()}/><Action className="mt-3" onClick={async () => { try { await navigator.clipboard.writeText(url); setNotice('Link copied.') } catch { document.querySelector<HTMLInputElement>('#listing-share-url')?.select(); setNotice('Select and copy the link above.') } }}>Copy link</Action>{notice && <p className={`mt-2 ${body}`} role="status">{notice}</p>}</Dialog>}
     {modal === 'report' && <Dialog title="Report listing information" onClose={() => setModal(null)}>

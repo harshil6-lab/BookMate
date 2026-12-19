@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { APIGatewayProxyEventV2WithJWTAuthorizer } from 'aws-lambda'
+import { hasPlan, type FinanceAccount } from '../domain/finance.ts'
+import { businessDay } from '../domain/listingDetails.ts'
 import { readConfig } from '../config/environment.ts'
 import { requirePrincipal } from '../middleware/authorization.ts'
 import { corsHeaders } from '../middleware/cors.ts'
@@ -11,6 +13,7 @@ import { bookId, conflict, type MarketplaceStore } from './store.ts'
 import { bookData, copyData, fields, id, invalid, number, pageQuery, profileData, slot, text, uploads, version } from './validation.ts'
 
 type Event = APIGatewayProxyEventV2WithJWTAuthorizer
+type Benefits = Pick<FinanceAccount, 'memberships' | 'promoted'>
 const notFound = () => new HttpError(404, 'NOT_FOUND', 'The requested record was not found.')
 function body(event: Event) {
   if (!event.body || event.isBase64Encoded || Buffer.byteLength(event.body) > 24000) return invalid('Send a JSON object under 24 KB.')
@@ -18,22 +21,30 @@ function body(event: Event) {
   catch { return invalid('The request contains invalid JSON.') }
 }
 
-export function createMarketplaceHandler(store: MarketplaceStore, media: MediaStore, env: NodeJS.ProcessEnv = process.env) {
+export function createMarketplaceHandler(store: MarketplaceStore, media: MediaStore, env: NodeJS.ProcessEnv = process.env,
+  membership: (id: string) => Promise<Benefits | undefined> = async () => undefined) {
   async function profileView(row: ProfileRecord) {
     return row.profile && { ...row.profile, id: row.id, photo: row.imageKey ? await media.read(row.imageKey) : undefined }
   }
-  const view = async ({ imageKeys, activeRentals: _activeRentals, id, ownerId, bookId, book, copy, createdAt, updatedAt, version }: ListingRecord, ownerName?: string): Promise<ListingView> => ({
+  const view = async ({ imageKeys, activeRentals: _activeRentals, id, ownerId, bookId, book, copy, createdAt, updatedAt, version }: ListingRecord, ownerName?: string, finance?: Benefits): Promise<ListingView> => ({
     id, ownerId, bookId, book, copy, createdAt, updatedAt, version, ownerName,
+    promoted: copy.status === 'available' && Boolean(finance && hasPlan(finance, 'lender', businessDay(new Date())) && finance.promoted.includes(id)),
     photos: Object.fromEntries(await Promise.all(Object.entries(imageKeys).map(async ([slot, key]) => [slot, await media.read(key)]))),
   })
   async function pageView(page: Page<ListingRecord>) {
     const names = new Map<string, Promise<string | undefined>>()
+    const plans = new Map<string, Promise<Benefits | undefined>>()
+    const account = (id: string) => {
+      let result = plans.get(id)
+      if (!result) { result = membership(id); plans.set(id, result) }
+      return result
+    }
     const ownerName = (id: string) => {
       let result = names.get(id)
       if (!result) { result = store.profile(id).then(row => row?.profile?.name); names.set(id, result) }
       return result
     }
-    return { items: await Promise.all(page.items.map(async row => view(row, await ownerName(row.ownerId)))), cursor: page.cursor }
+    return { items: await Promise.all(page.items.map(async row => view(row, await ownerName(row.ownerId), await account(row.ownerId)))), cursor: page.cursor }
   }
   async function owned(id: string, owner: string, expected: number) {
     const item = await store.listing(id)
@@ -87,7 +98,8 @@ export function createMarketplaceHandler(store: MarketplaceStore, media: MediaSt
       case 'GET /listings/{id}': {
         const item = await store.listing(id(params.id))
         if (!item || !published(item.copy.status)) throw notFound()
-        return ok(await view(item, (await store.profile(item.ownerId))?.profile?.name))
+        const [profile, finance] = await Promise.all([store.profile(item.ownerId), membership(item.ownerId)])
+        return ok(await view(item, profile?.profile?.name, finance))
       }
       case 'GET /users/{id}': {
         const row = await store.profile(id(params.id))
@@ -126,31 +138,18 @@ export function createMarketplaceHandler(store: MarketplaceStore, media: MediaSt
       case 'GET /me/listings': return ok(await pageView(await store.listings(pageQuery(query, 'private'), owner)))
       case 'POST /listings': {
         const input = fields(body(event), ['id', 'book', 'copy', 'uploads'])
-        const book = bookData(input.book)
-        const copy = copyData(input.copy)
-        const listingId = input.id === undefined ? randomUUID() : id(input.id)
-        if (!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(listingId)) return invalid('New listing identifiers must be UUIDs.')
-        const changes = input.uploads === undefined ? {} : uploads(input.uploads)
-        const creationHash = createHash('sha256').update(JSON.stringify([book, copy, Object.entries(changes).sort()])).digest('hex')
-        const submitted = async (existing?: ListingRecord) => {
-          if (!existing) return undefined
-          if (existing.ownerId !== owner || existing.creationHash !== creationHash) throw conflict()
-          return ok(await view(existing, (await store.profile(owner))?.profile?.name))
-        }
-        const replay = await submitted(await store.listing(listingId))
-        if (replay) return replay
-        const imageKeys = await publishPhotos(owner, changes)
-        const now = new Date().toISOString()
-        const item: ListingRecord = { id: listingId, ownerId: owner, bookId: bookId(book), book, copy, imageKeys, creationHash, version: 1, createdAt: now, updatedAt: now }
-        try { await store.saveListing(item) }
-        catch (error) {
-          if (error instanceof HttpError && error.statusCode === 409) {
-            const replay = await submitted(await store.listing(listingId))
-            if (replay) return replay
-          }
-          throw error
-        }
-        return ok(await view(item, (await store.profile(owner))?.profile?.name), 201)
+        return createCopy(input)
+      }
+      case 'POST /me/listings/bulk': {
+        const finance = await membership(owner)
+        if (!finance || !hasPlan(finance, 'lender', businessDay(new Date()))) throw new HttpError(403, 'FORBIDDEN', 'Lender Pro is required for bulk listing.')
+        const { items } = fields(body(event), ['items'])
+        if (!Array.isArray(items) || !items.length || items.length > 5) return invalid('Submit between one and five physical copies.')
+        const drafts = items.map(value => fields(value, ['id', 'book', 'copy']))
+        for (const draft of drafts) { id(draft.id); bookData(draft.book); copyData(draft.copy) }
+        const copies: object[] = []
+        for (const draft of drafts) copies.push((await createCopy(draft)).value)
+        return ok({ items: copies }, 201)
       }
       case 'PATCH /listings/{id}': {
         const input = fields(body(event), ['version', 'book', 'copy', 'uploads'])
@@ -180,6 +179,34 @@ export function createMarketplaceHandler(store: MarketplaceStore, media: MediaSt
         return ok({ deleted: true })
       }
       default: throw notFound()
+    }
+
+    async function createCopy(input: Record<string, unknown>) {
+      const book = bookData(input.book)
+      const copy = copyData(input.copy)
+      const listingId = input.id === undefined ? randomUUID() : id(input.id)
+      if (!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(listingId)) return invalid('New listing identifiers must be UUIDs.')
+      const changes = input.uploads === undefined ? {} : uploads(input.uploads)
+      const creationHash = createHash('sha256').update(JSON.stringify([book, copy, Object.entries(changes).sort()])).digest('hex')
+      const submitted = async (existing?: ListingRecord) => {
+        if (!existing) return undefined
+        if (existing.ownerId !== owner || existing.creationHash !== creationHash) throw conflict()
+        return ok(await view(existing, (await store.profile(owner))?.profile?.name))
+      }
+      const replay = await submitted(await store.listing(listingId))
+      if (replay) return replay
+      const imageKeys = await publishPhotos(owner, changes)
+      const now = new Date().toISOString()
+      const item: ListingRecord = { id: listingId, ownerId: owner, bookId: bookId(book), book, copy, imageKeys, creationHash, version: 1, createdAt: now, updatedAt: now }
+      try { await store.saveListing(item) }
+      catch (error) {
+        if (error instanceof HttpError && error.statusCode === 409) {
+          const replay = await submitted(await store.listing(listingId))
+          if (replay) return replay
+        }
+        throw error
+      }
+      return ok(await view(item, (await store.profile(owner))?.profile?.name), 201)
     }
   }
 }

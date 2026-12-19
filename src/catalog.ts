@@ -1,54 +1,10 @@
 import { marketInventory } from './marketInventory'
-import type { InspectionMedia, LenderTerms, ListingMetadata, PhysicalReport } from './listingDetails'
+import type { Book } from '../backend/src/domain/book.ts'
+export type { Book } from '../backend/src/domain/book.ts'
 
 export const categories = ['All books', 'Fiction', 'Non-fiction', 'Self-development', 'Literature', 'Academics', 'Programming', 'Competitive Exams', 'Business'] as const
 export type Category = typeof categories[number]
 export const cities = ['All cities', 'Bengaluru', 'Delhi', 'Mumbai', 'Pune', 'Chennai', 'Hyderabad']
-export type Book = {
-  id: string
-  title: string
-  author: string
-  authors?: string[]
-  category: Exclude<Category, 'All books'>
-  city: string
-  university: string
-  price: number
-  image?: string
-  tint: string
-  cover: string
-  note: string
-  workId: string
-  isbn: string
-  genre: string
-  subject: string
-  keywords: string
-  edition: string
-  language: string
-  condition: string
-  binding: 'Hardcover' | 'Paperback' | ''
-  availability: 'Available' | 'On loan'
-  paused?: boolean
-  deposit: number
-  minDays: number
-  maxDays: number
-  area: string
-  distance: number
-  rating: number | null
-  popularity: number
-  verified: boolean
-  daysAgo: number
-  coverInk: string
-  design: number
-  version?: number
-  listingStatus?: 'draft' | 'available' | 'unavailable' | 'reserved' | 'rented'
-  dimensions?: { widthCm: number; heightCm: number; depthCm: number }
-  inspection?: InspectionMedia
-  owner?: { name: string; photo?: string; id?: string }
-  metadata?: ListingMetadata
-  physical?: PhysicalReport
-  terms?: LenderTerms
-}
-
 export type ListingDraft = Pick<Book, 'id' | 'title' | 'author' | 'category' | 'city' | 'university' | 'price' | 'tint' | 'cover' | 'note' | 'inspection' | 'owner' | 'metadata' | 'physical' | 'terms'> & Partial<Pick<Book, 'binding' | 'isbn' | 'edition' | 'language' | 'condition' | 'deposit' | 'minDays' | 'maxDays' | 'area'>>
 export const sortOptions = [['relevance', 'Relevance'], ['price-asc', 'Price: low to high'], ['price-desc', 'Price: high to low'], ['popular', 'Popularity'], ['rating', 'Lender rating'], ['distance', 'Distance'], ['recent', 'Recently listed']] as const
 export type MarketSort = typeof sortOptions[number][0]

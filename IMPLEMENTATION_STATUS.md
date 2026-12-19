@@ -1,8 +1,24 @@
 # Implementation status
 
-## Phase 3.5 persistent marketplace
+## Phase 3.6 persistent rental and sandbox finance
 
-The local SAM implementation adds persistent profiles, books, physical-copy listings, wishlists and private image storage. The existing React screens use those APIs. Rentals, payments, messaging, community and moderation still use the sandbox services.
+The local implementation persists rental requests, date holds, checkout, extensions, handover, returns, reviews, disputes, and billing in DynamoDB. The existing screens use Cognito-protected APIs. The pricing model reuses the existing integer-paise calculations. Rental mutations write durable idempotency receipts and audit entries, with listing availability changes included in the same transaction. Reader Plus and Lender Pro persist independently. Evidence uses the existing private S3 bucket. Rental, finance, and membership activity is sandbox-only.
+
+| Verification | Result |
+| --- | --- |
+| `pnpm typecheck` and `pnpm build` | Passed. Vite reports large chunks |
+| `pnpm test` and `pnpm test:auth` | 34 domain and 4 authentication client tests passed |
+| `npm --prefix backend run typecheck` and `npm --prefix backend test` | Passed. 22 tests |
+| `DYNAMODB_LOCAL_PORT=8017` with `npm --prefix backend run test:integration` | 8 tests passed with DynamoDB Local 3.3.2. The evidence integration uses a local test media adapter |
+| `sam validate --lint --region ap-south-1 --template-file infrastructure/template.yaml` | Passed |
+| `sam build --template-file infrastructure/template.yaml --build-dir .aws-sam/rentals-build` | Built health, marketplace and rental Lambdas |
+| Direct invocation of SAM artifacts | Built health, profile read, sandbox membership activation, and rental list returned HTTP 200 using DynamoDB Local and fixture Cognito claims |
+
+All 56 existing tests and 12 new tests passed. AWS CLI 2.44.3 is installed, but this Windows session could not find the `bookmate` profile. Caller identity, IAM Access Analyzer validation, live Cognito and S3 smoke tests, and deployment remain pending. Membership renewal is explicit, overdue state is materialized on demand, and existing browser-only rental fixtures are not migrated. Growing histories and validated-image cleanup remain follow-ups. See [deployment commands](README.md#deployment-after-approval).
+
+## Phase 3.5 historical marketplace baseline
+
+Phase 3.5 added persistent profiles, editions, physical-copy listings, wishlists, and private book images.
 
 | Verification | Result |
 | --- | --- |

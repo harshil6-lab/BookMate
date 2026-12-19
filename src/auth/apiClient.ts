@@ -19,12 +19,12 @@ export function createAuthenticatedClient(baseUrl: string, accessToken: (refresh
       return request(url, { ...init, headers, cache: 'no-store', credentials: 'omit', redirect: 'error' })
     }
     let response = await send(false)
-    if (response.status === 401 && (!init.method || init.method === 'GET')) {
+    if (response.status === 401 && (!init.method || init.method === 'GET' || new Headers(init.headers).has('Idempotency-Key'))) {
       await response.body?.cancel()
       response = await send(true)
     }
     if (!response.ok) {
-      if ([400, 404, 409].includes(response.status)) {
+      if ([400, 404, 409, 422].includes(response.status)) {
         const payload = await response.json().catch(() => null) as { error?: { message?: unknown } } | null
         if (typeof payload?.error?.message === 'string') throw new ApiError(response.status, payload.error.message)
       }

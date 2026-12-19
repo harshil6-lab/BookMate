@@ -135,13 +135,14 @@ function PayoutDetails({ payout, close }: { payout: Payout; close: () => void })
     lines={payout.settlements.map(item => ({ label: item.title, amount: item.amount }))} total={payout.amount} close={close} totalLabel="Payout amount"/>
 }
 export function Earnings({ rentals, account, email, today, onRequest, onComplete }: {
-  rentals: Rental[]; account: FinanceAccount; email: string; today: string; onRequest: () => string | undefined; onComplete: (id: string) => string | undefined
+  rentals: Rental[]; account: FinanceAccount; email: string; today: string; onRequest: () => Promise<string | undefined>; onComplete?: (id: string) => Promise<string | undefined>
 }) {
   const [period, setPeriod] = useState(allTime)
   const [tab, setTab] = useState('Overview')
   const [filter, setFilter] = useState('All statuses')
   const [document, setDocument] = useState<Rental | null>(null)
   const [payoutDoc, setPayoutDoc] = useState<string | null>(null)
+  const [mutating, setMutating] = useState(false)
   const [confirm, setConfirm] = useState<'request' | Payout | null>(null)
   const [error, setError] = useState('')
   const { lent, settled, pending, balance } = lenderLedger(rentals, email, account.payouts)
@@ -186,18 +187,21 @@ export function Earnings({ rentals, account, email, today, onRequest, onComplete
       ])}/> : <Empty title="No matching settlements"><p>Paid rentals appear here until they’re settled or cancelled.</p></Empty> :
         payoutHistory.length ? <DataTable compact caption="Sandbox payout history" columns={['Reference', 'Status', 'Amount', 'Actions']} rows={payoutHistory.map(p => [
           <div><strong className="text-forest">{p.id}</strong><p className={description}>{stamped(p.completed ?? p.requested)}</p></div>, <Badge>{p.completed ? 'Completed' : 'Pending'}</Badge>, money(p.amount),
-          <div className="flex flex-wrap gap-1"><Action variant="quiet" onClick={() => setPayoutDoc(p.id)} aria-label={`View payout ${p.id}`}>Statement</Action>{!p.completed && <Action variant="secondary" onClick={() => { setError(''); setConfirm(p) }}>Simulate completion</Action>}</div>,
+          <div className="flex flex-wrap gap-1"><Action variant="quiet" onClick={() => setPayoutDoc(p.id)} aria-label={`View payout ${p.id}`}>Statement</Action>{!p.completed && onComplete && <Action variant="secondary" onClick={() => { setError(''); setConfirm(p) }}>Simulate completion</Action>}</div>,
         ])}/> : <Empty title="No payouts in this view"><p>Request a mock payout when you have an available balance.</p></Empty>}
     </Panel>}
     {document && <Document type="Settlement statement" title={document.book.title} id={`STL-${document.id}`} date={document.settlement !== undefined ? settlementAt(document) : document.events.at(-1)!.at}
       notes={[document.settlement !== undefined ? 'Settled in the sandbox. This is not a bank transfer.' : `Estimated · ${labels[document.status]}. Available for payout only after settlement.`, `Locked lender commission: ${percent(document.quote.lenderBps)} of rent.`]} lines={settlementItems(document)} total={document.settlement ?? pendingSettlement(document)} close={() => setDocument(null)} totalLabel="Net settlement" extra={<ActionLink href={rentalUrl(document, email)}>Open rental <ArrowRight size={16}/></ActionLink>}/>}
     {payout && <PayoutDetails payout={payout} close={() => setPayoutDoc(null)}/>}
     {confirm && <Dialog title={confirm === 'request' ? 'Request a mock payout?' : 'Complete this demo payout?'} onClose={() => setConfirm(null)}><div className="space-y-3">
-      <p className={description}>{confirm === 'request' ? `This sets aside your full available balance of ${money(balance)}. You can simulate completion from Payouts.` : `This records ${money(confirm.amount)} as paid in the sandbox.`} No money will be sent and no bank details are needed.</p>
+      <p className={description}>{confirm === 'request' ? `This sets aside your full available balance of ${money(balance)}. Authorized administrators can record sandbox completion.` : `This records ${money(confirm.amount)} as paid in the sandbox.`} No money will be sent and no bank details are needed.</p>
       {error && <ErrorState message={error}/>}
-      <Action onClick={() => {
-        const issue = confirm === 'request' ? onRequest() : onComplete(confirm.id)
-        if (issue) setError(issue); else { setConfirm(null); setTab('Payouts'); setFilter('All statuses'); setPeriod(allTime) }
+      <Action disabled={mutating} onClick={async () => {
+        setMutating(true)
+        try {
+          const issue = confirm === 'request' ? await onRequest() : await onComplete?.(confirm.id)
+          if (issue) setError(issue); else { setConfirm(null); setTab('Payouts'); setFilter('All statuses'); setPeriod(allTime) }
+        } finally { setMutating(false) }
       }}>{confirm === 'request' ? 'Confirm mock payout request' : 'Record simulated completion'}</Action>
     </div></Dialog>}
   </div>
@@ -235,9 +239,10 @@ export function PlanCards({ actions }: { actions: (id: keyof typeof plans) => Re
     </article>
   })}</div>
 }
-export function MembershipWorkspace({ account, today, email, profileReady, signedIn, onAction }: { account: FinanceAccount; today: string; email: string; profileReady: boolean; signedIn: boolean; onAction: (id: PaidPlan, action: PlanAction) => string | undefined }) {
+export function MembershipWorkspace({ account, today, email, profileReady, signedIn, onAction }: { account: FinanceAccount; today: string; email: string; profileReady: boolean; signedIn: boolean; onAction: (id: PaidPlan, action: PlanAction) => Promise<string | undefined> }) {
   const [view, setView] = useState('Compare plans')
   const [period, setPeriod] = useState(allTime)
+  const [mutating, setMutating] = useState(false)
   const [confirm, setConfirm] = useState<{ id: PaidPlan; action: PlanAction } | null>(null)
   const [error, setError] = useState('')
   const ask = (id: PaidPlan, action: PlanAction) => { setError(''); setConfirm({ id, action }) }
@@ -264,7 +269,13 @@ export function MembershipWorkspace({ account, today, email, profileReady, signe
     {confirm && <Dialog title={`${names[confirm.action]} ${plans[confirm.id].name}?`} onClose={() => setConfirm(null)}><div className="space-y-3">
       <p className={description}>{confirm.action === 'cancel' ? 'Benefits continue until the paid term ends. No refund or charge will be recorded.' : confirm.action === 'resume' ? 'Remove the cancellation flag. This does not charge you or enable automatic payments.' : `Record a simulated ${money(plans[confirm.id].price)} charge for one month. Your other plan and existing rentals stay unchanged. No payment details are needed.`}</p>
       {error && <ErrorState message={error}/>}
-      <Action onClick={() => { const issue = onAction(confirm.id, confirm.action); if (issue) setError(issue); else { setConfirm(null); setView('My plans') } }}>Confirm {confirm.action === 'renew' ? 'renewal' : confirm.action === 'cancel' ? 'cancellation' : confirm.action === 'resume' ? 'resume' : 'upgrade'}</Action>
+      <Action disabled={mutating} onClick={async () => {
+        setMutating(true)
+        try {
+          const issue = await onAction(confirm.id, confirm.action)
+          if (issue) setError(issue); else { setConfirm(null); setView('My plans') }
+        } finally { setMutating(false) }
+      }}>Confirm {confirm.action === 'renew' ? 'renewal' : confirm.action === 'cancel' ? 'cancellation' : confirm.action === 'resume' ? 'resume' : 'upgrade'}</Action>
     </div></Dialog>}
   </div>
 }

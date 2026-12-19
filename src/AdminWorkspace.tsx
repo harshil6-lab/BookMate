@@ -153,7 +153,7 @@ function EvidencePhoto({ photo }: { photo: { src: string; name: string } }) {
   return <li className="min-w-0">{failed ? <p className={muted}>Image unavailable · {photo.name}</p> : <a href={photo.src} download={photo.name} className="block rounded-lg bg-white p-1 text-sm text-forest [overflow-wrap:anywhere]"><img className="mb-1 h-24 w-full rounded object-cover" src={photo.src} alt="" onError={() => setFailed(true)}/>Download {photo.name}</a>}</li>
 }
 
-function Management({ page, data, principal, initialRecord, execute }: { page: AdminPageKey; data: AdminData; principal: AdminPrincipal; initialRecord: string | null; execute: (command: AdminCommand, reason: string) => string | undefined }) {
+function Management({ page, data, principal, initialRecord, execute }: { page: AdminPageKey; data: AdminData; principal: AdminPrincipal; initialRecord: string | null; execute: (command: AdminCommand, reason: string) => Promise<string | undefined> }) {
   const rows = adminRows(page, data)
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState('')
@@ -171,10 +171,10 @@ function Management({ page, data, principal, initialRecord, execute }: { page: A
   const shown = filtered.slice((current - 1) * size, current * size)
   const selected = rows.find(row => row.id === record)
   const closeAction = () => { setPending(null); setReason(''); setError('') }
-  function confirm(event: FormEvent) {
+  async function confirm(event: FormEvent) {
     event.preventDefault()
     if (!pending) return
-    const issue = execute(pending.command, reason)
+    const issue = await execute(pending.command, reason)
     if (issue) setError(issue)
     else { setNotice(`${pending.label} recorded in the audit log.`); closeAction() }
   }
@@ -210,7 +210,7 @@ function Management({ page, data, principal, initialRecord, execute }: { page: A
   </div>
 }
 
-export default function AdminWorkspace({ path, data, principal, initialRecord, leave, execute }: { path: string; data: AdminData; principal: AdminPrincipal; initialRecord: string | null; leave: () => void; execute: (command: AdminCommand, reason: string) => string | undefined }) {
+export default function AdminWorkspace({ path, data, principal, initialRecord, leave, execute }: { path: string; data: AdminData; principal: AdminPrincipal; initialRecord: string | null; leave: () => void; execute: (command: AdminCommand, reason: string) => Promise<string | undefined> }) {
   const [menu, setMenu] = useState(false)
   const main = useRef<HTMLElement>(null)
   const requested = getAdminPage(path)
