@@ -4,6 +4,8 @@ import { accountRoutes, publicRoutes } from './routes'
 import { categories, inr, type Book, type ListingDraft } from './catalog'
 import { marketplace } from './marketplace/api'
 import { useMarket } from './marketplace/useMarket'
+import { useRentals } from './rentals/useRentals'
+import { message as rentalError, type FinanceCommand, type RentalCommand } from './rentals/api'
 import { Avatar, Badge, buttonClass, Confirmation, CoverFallback, Dialog, Empty, ErrorState, fieldClass, IconButton, Skeleton } from './ui'
 import AuthPages, { authPaths, type AuthPath } from './AuthPages'
 import { authService } from './auth/cognito'
@@ -16,11 +18,10 @@ import Marketplace from './Marketplace'
 import Concierge, { type ConciergeTurn } from './Concierge'
 import { CssBook } from './MarketBookCard'
 import BookDetails from './BookDetails'
-import { addDays, calculateRental, dateKey, lenderName, listingPath, unavailable } from './listingDetails'
+import { addDays, businessDay, calculateRental, lenderName, listingPath, unavailable } from './listingDetails'
 import { draftKey, loadDraft } from './listingServices'
-import RentalWorkspace, { rentalHref, rentalRoles } from './RentalWorkspace'
-import { canDispute, createRental, decorateOverdue, labels, reservationConflict, transition, type Command, type Rental, type Role } from './rentalLifecycle'
-import { seedRentals } from './rentalScenarios'
+import RentalWorkspace, { rentalHref } from './RentalWorkspace'
+import { labels, reservationConflict, type Rental, type Role } from './rentalLifecycle'
 import ReaderDashboard, { Impact } from './ReaderDashboard'
 import { Bookshelf, Listings } from './LibraryWorkspace'
 import { demoReader, emptyReader, listingHasOpenRental, readerFeed, readerSummary, type ReaderData } from './readerData'
@@ -31,9 +32,9 @@ import NotificationCenter from './NotificationCenter'
 import { filterNotices, rentalNotices } from './notificationModel'
 import { chatHref, clubThread, createMockRealtime, demoContactNames, getSettings, hasChatAccess, privateThread, unreadChat, type ChatCommand, type Notice, type Thread } from './realtime'
 import { Billing, Earnings, MembershipWorkspace } from './FinanceWorkspace'
-import { accountRates, changePlan, completePayout, emptyFinance, hasPlan, plans, requestPayout, type FinanceAccount, type PaidPlan, type PlanAction } from './finance'
+import { accountRates, emptyFinance, hasPlan, plans, type PaidPlan, type PlanAction } from './finance'
 import TrustWorkspace, { DisputeCenter, SafetySettings, disputeUrl } from './TrustWorkspace'
-import { advanceCase, canReadCase, fileCase, terminalCase, type Dispute, type DisputeInput, type DisputeStatus } from './trustModel'
+import { canReadCase, terminalCase, type DisputeInput, type DisputeStatus } from './trustModel'
 import AdminWorkspace, { AdminAccess } from './AdminWorkspace'
 import { canRunAdmin, defaultAdminConfig, demoOperator, describeCommand, type AdminCommand, type AuditEntry, type VerificationRequest } from './adminModel'
 
@@ -209,15 +210,7 @@ export default function App() {
     return true
   }
 
-  const [rentals, setRentals] = useState(seedRentals)
-  const rentalStore = useRef(rentals)
-  const [cases, setCases] = useState<Dispute[]>(() => rentals.flatMap(r => r.status === 'DISPUTED' && r.dispute ? [{
-    id: `case-${r.id}`, rentalId: r.id, reporter: (r.dispute.role === 'lender' ? r.lender : r.borrower) ?? '',
-    category: 'Damaged book' as const, description: r.dispute.reason, evidence: [], holdsRental: true,
-    timeline: [{ status: 'Submitted' as const, at: r.events.at(-1)!.at, note: 'Demo condition dispute recorded.', actor: 'Participant' as const }],
-  }] : []))
-  const caseStore = useRef(cases)
-  const updateCases = (next: Dispute[]) => { caseStore.current = next; setCases(next) }
+
   const [verification, setVerification] = useState<VerificationRequest[]>(() => [
     { id: 'verify-demo-reader', email: demoReaderEmail, at: new Date(Date.now() - 7_200_000).toISOString(), status: 'Pending' },
   ])
@@ -226,24 +219,13 @@ export default function App() {
   const [adminAudit, setAdminAudit] = useState<AuditEntry[]>([])
   const removedListings: Book[] = []
   const [suspendedPeers, setSuspendedPeers] = useState<string[]>([])
-  const [today, setToday] = useState(() => dateKey(new Date()))
-  const updateRentals = (next: Rental[]) => { rentalStore.current = next; setRentals(next) }
-  useEffect(() => {
-    const refresh = () => { const day = dateKey(new Date()); setToday(day); const next = decorateOverdue(rentalStore.current, day); if (next !== rentalStore.current) updateRentals(next) }
-    const timer = window.setInterval(refresh, 30_000)
-    window.addEventListener('focus', refresh)
-    return () => { window.clearInterval(timer); window.removeEventListener('focus', refresh) }
-  }, [])
+
   const [reports, setReports] = useState<{ book: Book; text: string }[]>([])
   const [menu, setMenu] = useState<'navigation' | 'account' | 'search' | null>(null)
   const [search, setSearch] = useState(() => new URLSearchParams(getLocation().split('?')[1]).get('q') ?? '')
   const [draft, setDraft] = useState('')
   const [dataByEmail, setDataByEmail] = useState<Record<string, ReaderData>>({ [demoReaderEmail]: demoReader })
-  const [financeByEmail, setFinanceByEmail] = useState<Record<string, FinanceAccount>>(() => {
-    const subscribed = new Date(Date.now() - 5 * 86_400_000)
-    return { 'demo-borrower': changePlan(emptyFinance, 'reader', 'upgrade', dateKey(subscribed), subscribed) }
-  })
-  const financeStore = useRef(financeByEmail)
+
   const [listingViews, setListingViews] = useState<Record<string, number>>({})
   const [draftRefresh, setDraftRefresh] = useState(0)
   const [conciergeHistory, setConciergeHistory] = useState<Record<string, ConciergeTurn[]>>({})
@@ -257,7 +239,12 @@ export default function App() {
   const pendingWishes = useRef(new Set<string>())
   const eligibleForAdmin = Boolean(reader?.roles.includes('admin'))
   const adminPrincipal = eligibleForAdmin && adminSession && reader ? { ...demoOperator, id: reader.id, label: reader.profile?.name ?? reader.email } : null
-  const finance = financeByEmail[readerKey] ?? emptyFinance
+  const rentalData = useRentals(reader?.profile ? readerKey : '', Boolean(adminPrincipal))
+  const rentals = rentalData.own?.rentals ?? []
+  const cases = rentalData.own?.cases ?? []
+  const today = rentalData.own?.today ?? businessDay(new Date())
+  const finance = rentalData.own?.account ?? emptyFinance
+  const financeByEmail = rentalData.own ? { [readerKey]: finance } : {}
   const readerPlus = hasPlan(finance, 'reader', today)
   const lenderPro = hasPlan(finance, 'lender', today)
   const data = dataByEmail[readerKey] ?? emptyReader
@@ -382,36 +369,25 @@ export default function App() {
     setAdminSession(false); setReader(null); setRecentSearches([]); setRecentViews([]); setMenu(null); setToast('You’ve signed out.'); navigate('/')
   }
 
-  const updateFinance = (update: (current: FinanceAccount) => FinanceAccount, notice?: { title: string; text: string; category: 'Payments' | 'Subscriptions'; path: string }) => {
-    if (!reader?.profile || !readerKey) return 'Sign in with a reader profile to continue.'
+  const changeFinance = async (command: FinanceCommand, success?: string) => {
+    if (!reader?.profile) return 'Sign in with a reader profile to continue.'
     try {
-      const current = financeStore.current
-      const next = { ...current, [readerKey]: update(current[readerKey] ?? emptyFinance) }
-      financeStore.current = next
-      setFinanceByEmail(next)
-      if (notice) {
-        communications.publishNotice(communityViewer, { id: `finance:${crypto.randomUUID()}`, title: notice.title, text: notice.text, href: href(notice.path), category: notice.category, at: new Date().toISOString() })
-        setToast(notice.title)
-      }
-    } catch (error) { return error instanceof Error ? error.message : 'The simulated action could not be recorded.' }
+      await rentalData.api.finance(command)
+      await rentalData.refresh()
+      if (command.kind === 'promote') market.publicList.retry()
+      if (success) setToast(success)
+    } catch (error) { return rentalError(error) }
   }
-  const managePlan = (plan: PaidPlan, action: PlanAction) => updateFinance(current => changePlan(current, plan, action, dateKey(new Date())), {
-    title: `${plans[plan].name} ${action === 'upgrade' ? 'activated' : action === 'renew' ? 'renewed' : action === 'resume' ? 'cancellation reversed' : 'cancellation scheduled'}`,
-    text: action === 'cancel' ? 'Your benefits continue until the end of your paid term. No refund was recorded.' : action === 'resume' ? 'The cancellation flag has been removed. No automatic payments are made.' : 'A sandbox membership charge was recorded. No real payment was collected.',
-    category: 'Subscriptions', path: membershipPath,
-  })
-  const ratesFor = (book: Book, day = today) => {
-    const owner = listings.find(item => item.book.id === book.id)?.email
-    return accountRates(financeStore.current[readerKey] ?? emptyFinance, (owner && financeStore.current[owner]) || emptyFinance, day)
-  }
-  const promotedIds = new Set(Object.values(financeByEmail).flatMap(state => hasPlan(state, 'lender', today) ? state.promoted : []))
+  const managePlan = (plan: PaidPlan, action: PlanAction) => changeFinance({ kind: 'plan', plan, action }, `${plans[plan].name} updated.`)
+  const ratesFor = (_book: Book, day = today) => accountRates(finance, emptyFinance, day)
+  const promotedIds = new Set([...catalogBooks.filter(book => book.promoted).map(book => book.id), ...(lenderPro ? finance.promoted : [])])
   const publishCopy = async (draft: ListingDraft, status: 'available' | 'draft' = 'available', photos: Parameters<typeof marketplace.create>[2] = {}) => {
     const book = await marketplace.create(draft, status, photos)
     market.updateBook(book)
     setToast(status === 'draft' ? 'Draft saved.' : 'Listing published.')
   }
   const updateListing = async (book: Book, verb: string) => {
-    if (listingHasOpenRental(book.id, rentalStore.current)) return 'Close the open rental before changing this listing.'
+    if (listingHasOpenRental(book.id, rentals)) return 'Close the open rental before changing this listing.'
     try {
       const target = verb === 'Listing published' || verb === 'Listing resumed' ? 'available' : verb === 'Listing paused' ? 'unavailable' : undefined
       market.updateBook(await marketplace.update(book, target))
@@ -419,56 +395,40 @@ export default function App() {
     } catch (error) { return error instanceof Error ? error.message : 'Could not update the listing.' }
   }
   const deleteListing = async (book: Book) => {
-    if (listingHasOpenRental(book.id, rentalStore.current)) return 'Close the open rental before deleting this listing.'
+    if (listingHasOpenRental(book.id, rentals)) return 'Close the open rental before deleting this listing.'
     try {
       await marketplace.delete(book)
       market.removeBook(book.id)
-      if (finance.promoted.includes(book.id)) updateFinance(current => ({ ...current, promoted: current.promoted.filter(id => id !== book.id) }))
       setToast('Listing deleted.')
     } catch (error) { return error instanceof Error ? error.message : 'Could not delete the listing.' }
   }
   const rentalView: Role = params.get('view') === 'lender' ? 'lender' : 'borrower'
-  const actOnRental = (id: string, role: Role, command: Command) => {
-    const today = dateKey(new Date())
-    const current = decorateOverdue(rentalStore.current, today)
-    const rental = current.find(item => item.id === id)
-    if (!reader?.profile || !rental || !rentalRoles(rental, reader.id).includes(role)) return 'This rental action is not available to your account.'
-    try { const updated = transition(rental, command, role, current, today); updateRentals(current.map(item => item.id === rental.id ? updated : item)); return undefined }
-    catch (error) { if (current !== rentalStore.current) updateRentals(current); return error instanceof Error ? error.message : 'This action could not be completed.' }
-  }
-  const submitDispute = (input: DisputeInput) => {
-    const rental = rentalStore.current.find(item => item.id === input.rentalId)
-    if (!reader?.profile || !rental) return 'Choose a rental linked to your account.'
+  const actOnRental = async (id: string, _role: Role, command: RentalCommand) => {
+    if (!reader?.profile) return 'Sign in with a reader profile to continue.'
     try {
-      const holds = canDispute(rental)
-      const submitted = fileCase(input, rental, readerKey, caseStore.current, holds, `case-${crypto.randomUUID().slice(0, 8)}`)
-      if (holds) {
-        const problem = actOnRental(rental.id, rental.borrower === readerKey ? 'borrower' : 'lender', { kind: 'dispute', reason: `${submitted.category} · ${submitted.id.toUpperCase()}` })
-        if (problem) return problem
+      await rentalData.api.command(id, command)
+      await rentalData.refresh()
+      if (['accept', 'cancel', 'verify', 'inspect', 'case'].includes(command.kind)) {
+        market.mine.retry()
+        market.publicList.retry()
       }
-      updateCases([submitted, ...caseStore.current]); navigate(disputeUrl(`case=${encodeURIComponent(submitted.id)}`))
-    } catch (error) { return error instanceof Error ? error.message : 'Unable to file the demo case.' }
+    } catch (error) { return rentalError(error) }
   }
-  const updateDispute = (id: string, next: DisputeStatus, note: string, reviewer: boolean, staff = false) => {
-    const item = caseStore.current.find(entry => entry.id === id)
-    const rental = rentalStore.current.find(entry => entry.id === item?.rentalId)
-    if (!item || (staff ? !canRunAdmin(adminPrincipal, { kind: 'dispute.review', id, status: next }) : !reader?.profile || !canReadCase(item, rental, readerKey))) return 'This case is not available to your account.'
+  const submitDispute = async (input: DisputeInput) => {
     try {
-      const updated = advanceCase(item, next, note, reviewer ? 'Demo reviewer' : 'Participant')
-      if (next === 'Resolved' && item.holdsRental && rental?.status === 'DISPUTED') {
-        if (staff) {
-          const current = rentalStore.current
-          const resumed = transition(rental, { kind: 'resolve' }, 'lender', current, dateKey(new Date()))
-          updateRentals(current.map(entry => entry.id === rental.id ? resumed : entry))
-        } else {
-          const problem = actOnRental(rental.id, rental.borrower === readerKey ? 'borrower' : 'lender', { kind: 'resolve' })
-          if (problem) return problem
-        }
-      }
-      updateCases(caseStore.current.map(entry => entry.id === id ? updated : entry))
-    } catch (error) { return error instanceof Error ? error.message : 'Unable to update the demo case.' }
+      await rentalData.api.command(input.rentalId, { kind: 'fileCase', input })
+      const refreshed = await rentalData.refresh()
+      const filed = refreshed?.cases.find(item => item.rentalId === input.rentalId && !terminalCase(item))
+      if (filed) navigate(disputeUrl(`case=${encodeURIComponent(filed.id)}`))
+      else navigate(disputeUrl(`rental=${encodeURIComponent(input.rentalId)}`))
+    } catch (error) { return rentalError(error) }
   }
-  const executeAdmin = (command: AdminCommand, input: string) => {
+  const updateDispute = async (id: string, status: DisputeStatus, note: string, _reviewer: boolean, staff = false) => {
+    const item = (staff ? rentalData.queue?.cases : cases)?.find(entry => entry.id === id)
+    if (!item) return 'This case is not available to your account.'
+    return actOnRental(item.rentalId, 'borrower', { kind: 'case', id, status, note })
+  }
+  const executeAdmin = async (command: AdminCommand, input: string) => {
     const reason = input.trim()
     if (!adminPrincipal || !canRunAdmin(adminPrincipal, command)) return 'Your demo role cannot perform this action.'
     if (reason.length < 8 || reason.length > 600) return 'Enter a reason of 8–600 characters.'
@@ -492,7 +452,7 @@ export default function App() {
         break
       }
       case 'dispute.review': {
-        const issue = updateDispute(command.id, command.status, reason, true, true)
+        const issue = await updateDispute(command.id, command.status, reason, true, true)
         if (issue) return issue
         break
       }
@@ -540,7 +500,7 @@ export default function App() {
     }
     watchSnapshot.current = next
   })
-  const readerId = (email: string) => email === 'demo-borrower' ? 'arjun' : communityIds.current[email]
+  const readerId = (id: string) => id
   const lenderId = (book: Book, email?: string | null) => (email && readerId(email)) || `lender:${book.id}`
   const rentalPeers = (r: Rental) => [readerId(r.borrower), lenderId(r.book, r.lender)]
   const myRentals = summary.mine
@@ -648,6 +608,7 @@ export default function App() {
   const gateAccount = account && path !== membershipPath && !reader?.profile
   const listingDraft = path === '/account/listings' && reader?.profile ? loadDraft(reader.id, reader.profile) : null
   const ownVerification = verification.find(v => v.email === readerKey)
+  const needsRentals = Boolean(reader?.profile && account && path !== '/account/settings')
   const accountSource = path === '/account/listings' ? market.mine : path === '/account/bookshelf' ? market.wishlist : undefined
   if ((authPath || isAdmin || gateAccount) && sessionCheck !== 'ready') return <main className={`${wrap} py-9`}>
     {sessionCheck === 'checking' ? <Skeleton label="Checking your session"/> : <>
@@ -655,8 +616,11 @@ export default function App() {
       <Action className="mt-3" onClick={() => { setSessionCheck('checking'); setSessionAttempt(attempt => attempt + 1) }}>Retry</Action>
     </>}
   </main>
+  if (isAdmin && adminPrincipal && (rentalData.loading || rentalData.error)) return <main className={`${wrap} py-9`}>
+    {rentalData.loading ? <Skeleton label="Loading rental administration"/> : <><ErrorState message={rentalData.error!}/><Action onClick={() => void rentalData.refresh()}>Retry</Action></>}
+  </main>
   if (isAdmin) return adminPrincipal ? <AdminWorkspace path={path} initialRecord={params.get('record')} principal={adminPrincipal} leave={() => setAdminSession(false)} execute={executeAdmin}
-    data={{ today, books: catalogBooks, removed: removedListings, rentals, finance: financeByEmail, community, accounts: [], profiles: communityIds.current, suspendedPeers, cases, verification, config: adminConfig, audit: adminAudit, listingReports: reports, chatReports: realtime.reports }}/> :
+    data={{ today, books: catalogBooks, removed: removedListings, rentals: [...new Map([...rentals, ...(rentalData.queue?.rentals ?? [])].map(r => [r.id, r])).values()], finance: financeByEmail, community, accounts: [], profiles: communityIds.current, suspendedPeers, cases: rentalData.queue?.cases ?? [], verification, config: adminConfig, audit: adminAudit, listingReports: reports, chatReports: realtime.reports }}/> :
     <AdminAccess canEnter={eligibleForAdmin} signInHref={!reader ? withNext('/signin', location) : undefined} enter={() => {
       if (!eligibleForAdmin) return
       setAdminSession(true)
@@ -669,10 +633,11 @@ export default function App() {
       {path === '/' && market.publicList.error && <div className={`${wrap} pt-4`}><ErrorState message={market.publicList.error}/><Action className="mt-2" onClick={market.publicList.retry}>Retry marketplace</Action></div>}
       {reader && accountSource?.partial && <p className={`${wrap} py-3 text-sm text-muted`}>Showing the first 500 records.</p>}
       {reader && accountSource?.error && <div className={`${wrap} pt-4`}><ErrorState message={accountSource.error}/><Action className="mt-2" onClick={accountSource.retry}>Retry</Action></div>}
+      {needsRentals && rentalData.error && <div className={`${wrap} pt-4`}><ErrorState message={rentalData.error}/><Action className="mt-2" onClick={() => void rentalData.refresh()}>Retry rental records</Action></div>}
       {path === '/' ? <Landing signedIn={Boolean(reader)} featured={<BookGrid books={featuredBooks} featured {...actions}/>} onSearch={searchBooks} onOpenModel={() => heroBook ? openBook(heroBook, true) : navigate('/marketplace')}/> :
         path === '/marketplace' ? <Marketplace key={location} actions={actions} search={search} onSearch={updateSearch} initialCategory={category} source={market.publicList} profile={reader?.profile ?? null} promoted={promotedIds} recentSearches={recentSearches} clearHistory={() => setRecentSearches([])} viewed={recentViews.flatMap(book => catalogBooks.find(item => item.id === book.id && !item.paused) ?? [])}/> :
         path === '/concierge' ? <Concierge key={readerKey} history={conciergeHistory[readerKey] ?? []}
-          context={{ inventory: catalogBooks, today, city: reader?.profile?.city ?? '', rates: ratesFor, reserved: (book, start, end) => reservationConflict(rentalStore.current, book.id, start, end) }}
+          context={{ inventory: catalogBooks, today, city: reader?.profile?.city ?? '', rates: ratesFor, reserved: (book, start, end) => reservationConflict(rentals, book.id, start, end) }}
           onTurn={turn => setConciergeHistory(state => ({ ...state, [readerKey]: [...(state[readerKey] ?? []).filter(item => item.id !== turn.id), turn] }))}
           onClear={() => setConciergeHistory(state => ({ ...state, [readerKey]: [] }))}
           onPreview={book => openBook(book, true)}/> :
@@ -683,16 +648,15 @@ export default function App() {
           onMessage={() => contactListing(detail)} watched={prefs.watched.includes(detail.id)}
           onWatch={() => { sendChat({ action: 'availability.watch', id: detail.id }); setToast(prefs.watched.includes(detail.id) ? 'Availability watch removed.' : 'Watching this copy in this demo session.') }}
           onReport={text => setReports(current => [...current, { book: detail, text }])}
-          onRequest={quote => {
+          onQuote={async ({ start, end, method }) => (await rentalData.api.quote({ listingId: detail.id, start, end, method })).quote}
+          onRequest={async ({ start, end, method }) => {
             if (!reader?.profile) return 'Sign in to request this copy.'
-            if (!adminConfig.rentalsOpen) return 'New rental requests are temporarily paused in this demo.'
-            const owner = listings.find(item => item.book.id === detail.id)?.email ?? null
-            const name = lenderName(detail)
             try {
-              const day = dateKey(new Date())
-              const rental = createRental(rentalStore.current, detail, quote, reader.id, reader.profile.name, owner, name === unavailable ? 'BookLoop demo lender' : name, day, ratesFor(detail, day))
-              updateRentals([rental, ...rentalStore.current]); setToast('Rental request saved in this session.'); navigate(rentalHref(rental.id, 'borrower').slice(1))
-            } catch (error) { return error instanceof Error ? error.message : 'Unable to request this rental.' }
+              const result = await rentalData.api.create({ listingId: detail.id, start, end, method })
+              await rentalData.refresh()
+              setToast('Rental request submitted.')
+              navigate(rentalHref(result.id, 'borrower').slice(1))
+            } catch (error) { return rentalError(error) }
           }}/> :
         detailId ? <div className={wrap + ' py-9'}>{market.detail?.error ? <><ErrorState message={market.detail.error}/><Action className="mt-3" onClick={market.retryDetail}>Retry listing</Action></> : <Skeleton label="Loading listing"/>}</div> :
         authPath ? <AuthPages key={location} path={authPath} reader={reader} next={next} resetComplete={params.get('reset') === 'success'} emailVerified={params.get('verified') === 'success'} navigate={navigate} onSession={setSession}/> :
@@ -702,7 +666,8 @@ export default function App() {
           <p>One account lets you borrow books and lend from your own shelf.</p><div className="mt-3 flex flex-wrap justify-center gap-2"><ActionLink variant="primary" href={withNext(reader ? '/onboarding' : '/signin', location)}>{reader ? 'Set up profile' : 'Sign In'} <ArrowRight size={17}/></ActionLink>{!reader && <ActionLink variant="secondary" href={withNext('/signup', location)}>Get Started</ActionLink>}</div>
         </Empty></div></div> :
         path === listPath && reader?.profile ? <ListingForm key={reader.id} profile={reader.profile} email={reader.id} inventory={catalogBooks} lenderBps={accountRates(emptyFinance, finance, today).lenderBps} onPublish={async (book, status, photos) => { await publishCopy(book, status, photos); navigate('/account/listings' + (status === 'draft' ? '?tab=Draft' : '')) }}/> :
-        reader && accountSource?.loading ? <div className={`${wrap} py-9`}><Skeleton label="Loading your account records"/></div> :
+        reader && (accountSource?.loading || needsRentals && rentalData.loading) ? <div className={`${wrap} py-9`}><Skeleton label="Loading your account records"/></div> :
+        needsRentals && rentalData.error && !rentalData.own ? null :
         account ? <Workspace path={path} reader={reader} counts={{ '/account/notifications': unread, '/account/messages': unreadMessages }}>{!['/account', '/account/trust', '/account/disputes'].includes(path) && !financePaths.includes(path) && <PageTitle label={account.label} description={account.description} tag="Reader workspace"/>}
           {path === '/account' && reader?.profile ? <ReaderDashboard profile={reader.profile} email={reader.email} summary={summary} read={prefs.read} books={recommended} actions={actions} notices={notices} timeline={timeline} onRead={markRead} plus={readerPlus}/> :
             path === '/account/bookshelf' ? <Bookshelf key={readerKey} tab={params.get('tab')} entries={data.reading} goal={data.goal} wishlist={savedBooks} owned={myListings} catalogBooks={catalogBooks} actions={actions} signedIn={Boolean(reader?.profile)} clearWishlist={() => setConfirm(true)} plus={readerPlus}
@@ -710,21 +675,21 @@ export default function App() {
               saveEntry={entry => { updateData(value => ({ ...value, reading: value.reading.some(item => item.id === entry.id) ? value.reading.map(item => item.id === entry.id ? entry : item) : [...value.reading, entry] })); setToast('Bookshelf updated.'); navigate(`/account/bookshelf?tab=${encodeURIComponent(entry.status)}`) }}
               removeEntry={id => { updateData(value => ({ ...value, reading: value.reading.filter(item => item.id !== id) })); setToast('Reading entry removed.') }}/> :
             path === '/account/listings' && reader?.profile ? <Listings key={`${readerKey}:${draftRefresh}`} books={myListings} rentals={rentals} draft={listingDraft?.resumed ? listingDraft.draft : undefined} tab={params.get('tab')} views={listingViews} onSave={updateListing} onDelete={deleteListing}
-              pro={lenderPro} profile={reader.profile} promoted={promotedIds} onBulk={async drafts => { if (!lenderPro) return 'Lender Pro is required for bulk listings.'; try { for (const draft of drafts) await publishCopy(draft) } catch (error) { return error instanceof Error ? error.message : 'Some copies could not be published.' } }}
-              onPromote={id => {
+              pro={lenderPro} profile={reader.profile} promoted={promotedIds} onBulk={async drafts => { if (!lenderPro) return 'Lender Pro is required for bulk listings.'; try { const books = await marketplace.bulkCreate(drafts); books.forEach(market.updateBook); setToast('Listings published.') } catch (error) { return error instanceof Error ? error.message : 'Some copies could not be published.' } }}
+              onPromote={async id => {
                 if (!lenderPro || !myListings.some(book => book.id === id && (finance.promoted.includes(id) || (!book.paused && book.availability === 'Available')))) return 'Only available listings can be promoted.'
-                return updateFinance(state => ({ ...state, promoted: state.promoted.includes(id) ? state.promoted.filter(item => item !== id) : [...state.promoted, id] }))
+                return changeFinance({ kind: 'promote', listingId: id })
               }} onDiscard={() => {
               try { localStorage.removeItem(draftKey(reader.id)); setDraftRefresh(n => n + 1); setToast('Draft discarded.') } catch { setToast('Could not remove the draft from this device.') }
             }}/> :
-            path === '/account/rentals' && reader ? <RentalWorkspace rentals={rentals} email={reader.id} id={params.get('id')} view={rentalView} tab={params.get('tab')} onCommand={actOnRental} onMessage={id => startChat('rental', id)}/> :
+            path === '/account/rentals' && reader ? <RentalWorkspace rentals={rentals} email={reader.id} id={params.get('id')} view={rentalView} tab={params.get('tab')} onCommand={actOnRental} onInvoice={async (id, ref) => (await rentalData.api.invoice(id, ref)).invoice} onMessage={id => startChat('rental', id)}/> :
             path === '/account/trust' && reader?.profile ? <TrustWorkspace key={readerKey} name={reader.profile.name} email={readerKey} rentals={rentals} community={community} viewer={communityViewer} verification={ownVerification} verify={() => setVerification(state => state.some(v => v.email === readerKey && v.status !== 'Declined') ? state : [{ id: `verify-${crypto.randomUUID().slice(0, 8)}`, email: readerKey, at: new Date().toISOString(), status: 'Pending' }, ...state])} safety={safetySettings}
               reportCounts={{ cases: myCases.filter(item => !terminalCase(item)).length, readers: realtime.reports.filter(item => item.by === communityViewer).length, posts: community.reports.filter(item => item.from === communityViewer).length }}/> :
             path === '/account/disputes' && reader ? <DisputeCenter key={`${readerKey}:${location}`} cases={myCases} rentals={myRentals} email={readerKey} rentalRef={params.get('rental')} selectedId={params.get('case') ?? myCases.find(item => item.rentalId === params.get('rental'))?.id ?? null} file={submitDispute} update={updateDispute}/> :
             path === '/account/impact' && reader ? <Impact summary={summary} email={reader.id} circles={circles}/> :
             path === '/account/earnings' && reader ? <Earnings key={readerKey} rentals={rentals} account={finance} email={readerKey} today={today}
-              onRequest={() => updateFinance(state => requestPayout(state, rentalStore.current, readerKey), { title: 'Mock payout requested', text: 'The amount is reserved from your available balance. No real transfer was initiated.', category: 'Payments', path: '/account/earnings' })}
-              onComplete={id => updateFinance(state => completePayout(state, id), { title: 'Mock payout completed', text: 'The payout is recorded in your sandbox history. No real funds moved.', category: 'Payments', path: '/account/earnings' })}/> :
+              onRequest={() => changeFinance({ kind: 'payout' }, 'Sandbox payout requested.')}
+              onComplete={eligibleForAdmin ? id => changeFinance({ kind: 'completePayout', id, owner: readerKey }, 'Sandbox payout completed.') : undefined}/> :
             path === '/account/billing' && reader ? <Billing key={`${readerKey}:${params.get('tab') ?? ''}`} rentals={rentals} account={finance} email={readerKey} today={today} initialTab={params.get('tab')}/> :
             path === membershipPath && reader ? <MembershipWorkspace key={readerKey} account={finance} today={today} email={readerKey} profileReady signedIn onAction={managePlan}/> :
             path === '/account/notifications' ? <NotificationCenter key={communityViewer} notices={notices} prefs={prefs} books={catalogBooks} send={sendChat}/> :

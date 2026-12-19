@@ -5,6 +5,7 @@ import { DynamoDBClient } from '@aws-sdk/client-dynamodb'
 import { DynamoDBDocumentClient, QueryCommand } from '@aws-sdk/lib-dynamodb'
 import jpeg from 'jpeg-js'
 import png from 'pngjs'
+import { emptyFinance, type FinanceAccount } from '../src/domain/finance.ts'
 import { createMediaStore, maxImageBytes, normalizeImage, ownedUpload, type MediaStore } from '../src/marketplace/images.ts'
 import { published, type BookRecord, type ListingRecord, type ProfileRecord } from '../src/marketplace/model.ts'
 import { createMarketplaceHandler } from '../src/marketplace/router.ts'
@@ -17,7 +18,7 @@ const copy = { status: 'available', pricePaise: 550, depositPaise: 2000, minDays
 const profile = { name: 'Reader', city: 'Pune', interests: 'Fiction', categories: ['Fiction'] }
 const newId = 'f46662ba-a5c0-47c6-9cbe-0e58c11e40bd'
 
-function fixture() {
+function fixture(membership?: (id: string) => Promise<FinanceAccount | undefined>) {
   const people = new Map<string, ProfileRecord>()
   const listings = new Map<string, ListingRecord>()
   const wishes = new Map<string, Set<string>>()
@@ -48,7 +49,7 @@ function fixture() {
     publish: async (owner, slot, key) => ownedUpload(owner, slot, key).key,
     read: async key => `https://fixture.test/${key}`,
   }
-  const run = createMarketplaceHandler(store, media, env)
+  const run = createMarketplaceHandler(store, media, env, membership)
   return {
     people, listings,
     async call(routeKey: string, owner: string | null = 'owner', payload?: unknown, params?: Event['pathParameters'], query?: Event['queryStringParameters']) {
@@ -86,6 +87,22 @@ test('persistent profile initializes once and public projection omits account pr
   const visible = await f.call('GET /users/{id}', null, undefined, { id: 'owner' })
   assert.equal(visible.body.name, profile.name)
   assert.equal('roles' in visible.body || 'email' in visible.body || 'profileVersion' in visible.body, false)
+})
+
+test('bulk listing and public promotion are backed by an unexpired Lender Pro membership', async () => {
+  let account: FinanceAccount = { ...emptyFinance, promoted: [newId] }
+  const f = fixture(async id => id === 'owner' ? account : undefined)
+  const body = { items: [{ id: newId, book, copy }] }
+  assert.equal((await f.call('POST /me/listings/bulk', null, body)).status, 401)
+  assert.equal((await f.call('POST /me/listings/bulk', 'owner', body)).status, 403)
+  account = { ...account, memberships: { lender: { end: '9999-12-31', cancelling: true } } }
+  assert.equal((await f.call('POST /me/listings/bulk', 'owner', body)).status, 201)
+  assert.equal((await f.call('POST /me/listings/bulk', 'owner', body)).status, 201)
+  assert.equal(f.listings.size, 1)
+  assert.equal((await f.call('GET /listings', null)).body.items[0].promoted, true)
+  account = { ...account, memberships: { lender: { end: '2000-01-01', cancelling: true } } }
+  assert.equal((await f.call('GET /listings', null)).body.items[0].promoted, false)
+  assert.equal((await f.call('POST /me/listings/bulk', 'owner', body)).status, 403)
 })
 
 test('listing creation, draft visibility, publication and owner deletion', async () => {

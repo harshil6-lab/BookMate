@@ -25,7 +25,7 @@ try {
   const compile = run([require.resolve('typescript/bin/tsc'), '-p', 'tsconfig.test.json', '--outDir', output])
   process.exitCode = compile || run(['--test', ...tests.map(name => join(testDir, name))], {
     ...process.env,
-    RENTAL_TEST_BUILD: output,
+    RENTAL_TEST_BUILD: join(output, 'src'),
   })
 } finally {
   rmSync(output, { recursive: true, force: true })

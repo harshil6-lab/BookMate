@@ -363,7 +363,7 @@ Resources:
       CorsConfiguration:
         AllowOrigins: !Ref AllowedOrigins
         AllowMethods: [GET, POST, PATCH, DELETE, OPTIONS]
-        AllowHeaders: [Content-Type, Authorization]
+        AllowHeaders: [Content-Type, Authorization, Idempotency-Key]
         MaxAge: 600
       Auth:
         Authorizers:
@@ -492,6 +492,14 @@ Resources:
                 Action: [dynamodb:GetItem, dynamodb:UpdateItem]
                 Resource: !GetAtt BooksTable.Arn
               - Effect: Allow
+                Action: dynamodb:GetItem
+                Resource: !GetAtt RentalEngineTable.Arn
+                Condition:
+                  ForAllValues:StringLike:
+                    dynamodb:LeadingKeys: ['USER#*']
+                  'Null':
+                    dynamodb:LeadingKeys: 'false'
+              - Effect: Allow
                 Action: [dynamodb:GetItem, dynamodb:BatchGetItem, dynamodb:PutItem, dynamodb:DeleteItem, dynamodb:ConditionCheckItem]
                 Resource: !GetAtt ListingsTable.Arn
               - Effect: Allow
@@ -547,8 +555,19 @@ Resources:
           BOOKS_TABLE: !Ref BooksTable
           LISTINGS_TABLE: !Ref ListingsTable
           WISHLISTS_TABLE: !Ref WishlistsTable
+          RENTAL_ENGINE_TABLE: !Ref RentalEngineTable
           BOOK_IMAGES_BUCKET: !Ref BookImages
       Events:
+        BulkListings:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /me/listings/bulk
+            Method: POST
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
         GetMe:
           Type: HttpApi
           Properties:
@@ -688,7 +707,192 @@ Resources:
         Project: BookMate
         Stage: !Ref StageName
 
+  RentalEngineTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Sub '${AWS::StackName}-rental-engine'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: pk, AttributeType: S }
+        - { AttributeName: sk, AttributeType: S }
+      KeySchema:
+        - { AttributeName: pk, KeyType: HASH }
+        - { AttributeName: sk, KeyType: RANGE }
+      SSESpecification:
+        SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      Tags:
+        - { Key: Project, Value: BookMate }
+        - { Key: Stage, Value: !Ref StageName }
+
+  RentalLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-rentals'
+      RetentionInDays: !Ref LogRetentionDays
+
+  RentalExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: rental-engine-storage
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt RentalLogs.Arn
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:PutItem, dynamodb:ConditionCheckItem]
+                Resource: !GetAtt RentalEngineTable.Arn
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:UpdateItem, dynamodb:ConditionCheckItem]
+                Resource: !GetAtt ListingsTable.Arn
+              - Effect: Allow
+                Action: dynamodb:GetItem
+                Resource: !GetAtt UsersTable.Arn
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject]
+                Resource:
+                  - !Sub '${BookImages.Arn}/uploads/rentals/*'
+                  - !Sub '${BookImages.Arn}/images/rentals/*'
+
+  RentalFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        EntryPoints: [src/handlers/rentals.ts]
+        Format: cjs
+        OutExtension: ['.js=.cjs']
+        Target: es2022
+        Minify: true
+        UseNpmCi: true
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-rentals'
+      CodeUri: ../backend/
+      Handler: rentals.handler
+      Runtime: nodejs22.x
+      MemorySize: 512
+      Timeout: 25
+      Role: !GetAtt RentalExecutionRole.Arn
+      LoggingConfig:
+        LogFormat: JSON
+        SystemLogLevel: WARN
+      Environment:
+        Variables:
+          ALLOWED_ORIGINS: !Join [',', !Ref AllowedOrigins]
+          COGNITO_ISSUER: !Sub 'https://cognito-idp.${AWS::Region}.${AWS::URLSuffix}/${ReaderUserPool}'
+          COGNITO_CLIENT_ID: !Ref ReaderSpaClient
+          RENTAL_ENGINE_TABLE: !Ref RentalEngineTable
+          LISTINGS_TABLE: !Ref ListingsTable
+          USERS_TABLE: !Ref UsersTable
+          BOOK_IMAGES_BUCKET: !Ref BookImages
+      Events:
+        ReadRentals:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /rentals
+            Method: GET
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        QuoteRental:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /rentals/quote
+            Method: POST
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        RequestRental:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /rentals
+            Method: POST
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        ReadRental:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /rentals/{id}
+            Method: GET
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        ReadInvoice:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /rentals/{id}/invoices/{ref}
+            Method: GET
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        UploadRentalEvidence:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /rentals/{id}/uploads
+            Method: POST
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        ChangeRental:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /rentals/{id}/commands
+            Method: POST
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        ChangeFinance:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /rental-finance/commands
+            Method: POST
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        AdminDisputes:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /rental-admin/disputes
+            Method: GET
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+
 Outputs:
+  RentalEngineTableName:
+    Description: Persistent rentals and sandbox finance records.
+    Value: !Ref RentalEngineTable
   ApiBaseUrl:
     Description: BookMate HTTP API base URL
     Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${StageName}'

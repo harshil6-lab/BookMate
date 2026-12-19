@@ -13,9 +13,10 @@ export const maxDimension = 1600
 const types = { 'image/jpeg': 'jpg', 'image/png': 'png' } as const
 export type ImageType = keyof typeof types
 export type UploadTicket = { key: string; url: string; fields: Record<string, string>; expiresIn: number }
+type MediaSlot = ImageSlot | 'before' | 'after' | 'dispute'
 export interface MediaStore {
-  authorize(owner: string, slot: ImageSlot, type: ImageType, size: number): Promise<UploadTicket>
-  publish(owner: string, slot: ImageSlot, key: string): Promise<string>
+  authorize(owner: string, slot: MediaSlot, type: ImageType, size: number): Promise<UploadTicket>
+  publish(owner: string, slot: MediaSlot, key: string): Promise<string>
   read(key: string): Promise<string>
 }
 
@@ -23,7 +24,7 @@ export function uploadType(type: unknown): ImageType {
   return type === 'image/jpeg' || type === 'image/png' ? type : invalid('Upload a JPEG or PNG image.')
 }
 
-export function ownedUpload(owner: string, slot: ImageSlot, key: string) {
+export function ownedUpload(owner: string, slot: MediaSlot, key: string) {
   const prefix = `uploads/${owner}/${slot}/`
   const file = key.startsWith(prefix) ? key.slice(prefix.length) : ''
   if (!/^[a-f0-9-]{36}\.(jpg|png)$/.test(file)) throw new HttpError(403, 'FORBIDDEN', 'This upload does not belong to your account and photograph slot.')

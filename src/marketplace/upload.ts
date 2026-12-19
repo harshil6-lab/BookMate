@@ -1,9 +1,10 @@
 import type { ImageSlot } from '../../backend/src/marketplace/model'
+type UploadSlot = ImageSlot | 'before' | 'after' | 'dispute'
 
 type Request = (path: `/${string}`, init?: RequestInit) => Promise<unknown>
 
-export async function uploadImage(request: Request, slot: ImageSlot, blob: Blob) {
-  const ticket = await request('/me/uploads', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+export async function uploadImage(request: Request, slot: UploadSlot, blob: Blob, path: `/${string}` = '/me/uploads') {
+  const ticket = await request(path, { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ slot, contentType: blob.type, size: blob.size }) }) as { url: string; fields: Record<string, string>; key: string }
   const form = new FormData()
   for (const [key, value] of Object.entries(ticket.fields)) form.append(key, value)

@@ -9,7 +9,7 @@ import { Action, ActionLink, Field, routeHref } from './publicUi'
 import { Badge, Empty, ErrorState, fieldClass, IconButton } from './ui'
 import type { Rental } from './rentalLifecycle'
 import type { ChatCommand, ContactSettings } from './realtime'
-import { caseStatus, conditionChecks, disputeCategories, disputeStatuses, observations, reviewerActions, scorePolicy, terminalCase, trustSummary, type Checklist, type ConditionInput, type ConditionReport, type Dispute, type DisputeInput, type DisputeStatus, type Evidence } from './trustModel'
+import { caseStatus, conditionChecks, disputeCategories, disputeStatuses, observations, scorePolicy, terminalCase, trustSummary, type Checklist, type ConditionInput, type ConditionReport, type Dispute, type DisputeInput, type DisputeStatus, type Evidence } from './trustModel'
 
 const card = 'min-w-0 rounded-xl border border-rule bg-white p-4 sm:p-5'
 const title = 'font-editorial text-2xl leading-tight font-semibold text-forest'
@@ -168,36 +168,35 @@ export default function TrustWorkspace({ name, email, rentals, community, viewer
       </Panel>
     </div>
     {safety}
-    <p className={muted}>Demo only. Trust history, reports, verification and privacy changes stay in this session and reset on reload.</p>
+    <p className={muted}>Trust history comes from recorded rentals. Mock account verification, community reports and messaging privacy preferences reset on reload.</p>
   </div>
 }
 
-function CaseActions({ item, update }: { item: Dispute; update: (id: string, status: DisputeStatus, note: string, reviewer: boolean) => string | undefined }) {
+function CaseActions({ item, update }: { item: Dispute; update: (id: string, status: DisputeStatus, note: string, reviewer: boolean) => Promise<string | undefined> }) {
   const status = caseStatus(item)
-  const [next, setNext] = useState<DisputeStatus | ''>('')
   const [note, setNote] = useState('')
   const [error, setError] = useState('')
-  const options = reviewerActions[status]
   const response = status === 'Awaiting response'
-  if (!options.length && !response) return null
-  const submit = (event: FormEvent) => {
+  const [pending, setPending] = useState(false)
+  if (!response) return null
+  const submit = async (event: FormEvent) => {
     event.preventDefault()
-    const target = response ? 'Under review' : next
-    if (target) setError(update(item.id, target, note, !response) ?? '')
+    if (pending) return
+    setPending(true)
+    try { setError(await update(item.id, 'Under review', note, false) ?? '') }
+    finally { setPending(false) }
   }
   const form = <form className="space-y-2" onSubmit={submit}>
-    {!response && <label className={label}>Next case status<select className={`${fieldClass} mt-1`} value={next} required onChange={e => setNext(e.target.value as DisputeStatus)}><option value="">Choose a status</option>{options.map(value => <option key={value}>{value}</option>)}</select></label>}
-    <label className={label}>{response ? 'Your response' : 'Reviewer note'}<textarea className={`${fieldClass} mt-1 py-2`} rows={3} value={note} onChange={e => setNote(e.target.value)} required minLength={8} maxLength={1400}/></label>
+    <label className={label}>Your response<textarea className={`${fieldClass} mt-1 py-2`} rows={3} value={note} onChange={e => setNote(e.target.value)} required minLength={8} maxLength={1400}/></label>
     {error && <ErrorState message={error}/>}
-    <Action type="submit" variant={response ? 'primary' : 'secondary'}>{response ? 'Submit response' : 'Run mock review action'}</Action>
+    <Action type="submit" disabled={pending}>Submit response</Action>
   </form>
-  return response ? <div className="rounded-lg bg-mosswash p-3"><p className={`mb-2 ${muted}`}>A response was requested. Either rental participant can add context and return the case to review.</p>{form}</div> :
-    <details className="rounded-lg border border-rule bg-paper px-3 pb-2"><summary className="flex min-h-11 cursor-pointer items-center text-sm font-semibold text-forest">Demo reviewer controls</summary><p className={`mb-2 ${muted}`}>These controls demonstrate the workflow only. No support agent is contacted and no money is moved.</p>{form}</details>
+  return <div className="rounded-lg bg-mosswash p-3"><p className={`mb-2 ${muted}`}>A response was requested. Either rental participant can add context and return the case to review.</p>{form}</div>
 }
 
 export function DisputeCenter({ cases, rentals, selectedId, rentalRef, email, file, update }: {
   cases: Dispute[]; rentals: Rental[]; selectedId: string | null; rentalRef: string | null; email: string
-  file: (request: DisputeInput) => string | undefined; update: (id: string, status: DisputeStatus, note: string, reviewer: boolean) => string | undefined
+  file: (request: DisputeInput) => Promise<string | undefined>; update: (id: string, status: DisputeStatus, note: string, reviewer: boolean) => Promise<string | undefined>
 }) {
   const [filter, setFilter] = useState<DisputeStatus | 'All cases'>('All cases')
   const [rentalId, setRentalId] = useState(rentals.some(r => r.id === rentalRef) ? rentalRef! : '')
@@ -212,7 +211,7 @@ export function DisputeCenter({ cases, rentals, selectedId, rentalRef, email, fi
   const existing = cases.find(item => item.rentalId === rentalId && !terminalCase(item))
   return <div className="space-y-4">
     <SafetyHeader disputes/>
-    <p className="rounded-lg border border-rule bg-mosswash p-3 text-sm leading-relaxed text-forest">Session demo · Case details and photos are visible to rental participants in this session only. No support ticket is sent. Do not share personal or payment information.</p>
+    <p className="rounded-lg border border-rule bg-mosswash p-3 text-sm leading-relaxed text-forest">Case details and photos are visible to rental participants and authorized reviewers. Keep personal and payment information out of attachments.</p>
     <div className="grid items-start gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]">
       <Panel heading="Your cases" icon={<Scale size={20}/>}>
         <label className={label}>Filter cases<select className={`${fieldClass} mt-1`} value={filter} onChange={e => setFilter(e.target.value as typeof filter)}>{['All cases', ...disputeStatuses].map(status => <option key={status}>{status}</option>)}</select></label>
@@ -232,15 +231,18 @@ export function DisputeCenter({ cases, rentals, selectedId, rentalRef, email, fi
       </Panel> : <Panel heading="File a rental dispute" icon={<Flag size={20}/>}>
         {selectedId && <ErrorState message="This case could not be found for your account."/>}
         {!rentals.length ? <Empty title="No rentals to reference"><p>Once a rental is linked to your account, you can file a case here.</p><ActionLink href={routeHref('/account/rentals')}>View rentals</ActionLink></Empty> :
-          <form className="space-y-3" onSubmit={event => { event.preventDefault(); if (!busy && category) setError(file({ rentalId, category, description, evidence: photos }) ?? '') }}>
+          <form className="space-y-3" onSubmit={async event => { event.preventDefault(); if (busy || !category) return; setBusy(true)
+            try { setError(await file({ rentalId, category, description, evidence: photos }) ?? '') }
+            finally { setBusy(false) }
+          }}>
             <label className={label}>Rental reference<select className={`${fieldClass} mt-1`} value={rentalId} required onChange={e => { setRentalId(e.target.value); setError('') }}><option value="">Select a rental</option>{rentals.map(r => <option key={r.id} value={r.id}>{r.book.title} · {r.id.toUpperCase()}</option>)}</select></label>
             {existing ? <div className="rounded-lg bg-paper p-3"><p className={muted}>This rental already has an open case.</p><ActionLink href={routeHref(disputeUrl(`case=${encodeURIComponent(existing.id)}`))}>Open existing case <ArrowRight size={16}/></ActionLink></div> : <>
               <label className={label}>Issue category<select className={`${fieldClass} mt-1`} value={category} onChange={e => setCategory(e.target.value as typeof category)} required><option value="">Choose an issue</option>{disputeCategories.map(value => <option key={value}>{value}</option>)}</select></label>
               <label className={label}>What happened?<textarea className={`${fieldClass} mt-1 py-2`} rows={4} required minLength={8} maxLength={1400} value={description} onChange={e => setDescription(e.target.value)}/></label>
               <EvidencePicker photos={photos} change={setPhotos} busy={busy} setBusy={setBusy}/>
-              <p className={muted}>Submitting a case on an eligible active rental pauses its workflow until mock resolution. Completed or cancelled rentals are not reopened.</p>
+              <p className={muted}>Submitting a case on an eligible active rental pauses its workflow until authorized resolution.</p>
               {error && <ErrorState message={error}/>}
-              <Action type="submit" disabled={busy}>Submit demo dispute <ArrowRight size={16}/></Action>
+              <Action type="submit" disabled={busy}>Submit dispute <ArrowRight size={16}/></Action>
             </>}
           </form>}
       </Panel>}

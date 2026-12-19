@@ -1,3 +1,4 @@
+import { createRentalStore } from '../rentals/store.ts'
 import { createMediaStore } from '../marketplace/images.ts'
 import { createMarketplaceHandler } from '../marketplace/router.ts'
 import { createStore } from '../marketplace/store.ts'
@@ -8,6 +9,8 @@ function env(name: string) {
   return value
 }
 
+const memberships = createRentalStore({ engine: env('RENTAL_ENGINE_TABLE'), listings: env('LISTINGS_TABLE'), users: env('USERS_TABLE') })
+
 export const handler = createMarketplaceHandler(
   createStore({
     users: env('USERS_TABLE'),
@@ -16,4 +19,6 @@ export const handler = createMarketplaceHandler(
     wishlists: env('WISHLISTS_TABLE'),
   }),
   createMediaStore(env('BOOK_IMAGES_BUCKET')),
+  process.env,
+  memberships.benefits,
 )
