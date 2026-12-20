@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import type { Book } from './catalog'
 import { CoverFallback } from './ui'
@@ -12,7 +12,7 @@ export default function BookModel({ book }: { book: Book }) {
   const [angle, setAngle] = useState(-24)
   const [zoom, setZoom] = useState(1)
   const [unavailable, setUnavailable] = useState(false)
-  const media = getMedia(book)
+  const media = useMemo(() => getMedia(book), [book])
 
   useEffect(() => {
     const element = host.current
@@ -101,7 +101,7 @@ export default function BookModel({ book }: { book: Book }) {
   useEffect(() => { renderPose.current?.(angle, zoom) }, [angle, zoom, book])
 
   return <div>{unavailable
-    ? <div className="text-center"><div className="grid h-50 place-items-center overflow-hidden rounded-md" style={{ backgroundColor: book.tint }}>{media?.front ? <DetailPhoto src={media.front} label="Front cover" className="size-full object-contain"/> : <CoverFallback title={book.title}/>}</div><p className="mt-2 text-sm text-muted">3D is unavailable on this device.</p></div>
+    ? <div className="text-center"><div className="grid h-50 place-items-center overflow-hidden rounded-md" style={{ backgroundColor: book.tint }}>{media?.front ? <DetailPhoto src={media.front} label="Front cover" className="size-full object-contain"/> : <CoverFallback title={book.title}/>}</div><p role="status" className="mt-2 text-sm text-muted">3D is unavailable on this device.</p></div>
     : <><div ref={host} className="h-54 touch-pan-y overflow-hidden rounded-md" style={{ backgroundColor: book.tint }}
         onPointerDown={event => { if (event.button === 0 && event.isPrimary) { drag.current = event.clientX; event.currentTarget.setPointerCapture(event.pointerId) } }}
         onPointerMove={event => { if (drag.current !== null && event.isPrimary) { const delta = event.clientX - drag.current; drag.current = event.clientX; setAngle(value => ((value + delta * .7 + 540) % 360) - 180) } }}

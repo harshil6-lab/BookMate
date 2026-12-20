@@ -58,3 +58,11 @@ test('an otherwise valid access token without the route scope receives 403', asy
   assert.equal(response.statusCode, 403)
   assert.equal(JSON.parse(response.body).error.code, 'FORBIDDEN')
 })
+
+
+test('authorization fails closed with an absent issuer or client and malformed group metadata', () => {
+  const request = event({ 'cognito:groups': '[Reader, Admin, "Incomplete]' })
+  assert.deepEqual(requirePrincipal(request, config).roles, ['reader'])
+  assert.throws(() => requirePrincipal(request, { ...config, issuer: '' }), { statusCode: 401 })
+  assert.throws(() => requirePrincipal(request, { ...config, clientId: '' }), { statusCode: 401 })
+})

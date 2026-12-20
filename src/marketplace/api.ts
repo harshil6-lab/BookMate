@@ -1,12 +1,11 @@
 import type { BookData, BookRecord, CopyData, ListingView, Page, PhotoSlot } from '../../backend/src/marketplace/model'
 import { asBook } from '../../backend/src/marketplace/asBook.ts'
-import { authenticatedRequest } from '../auth/cognito'
+import { requestForSubject } from '../auth/cognito'
 import type { Book, ListingDraft } from '../catalog'
 import { toPaise } from '../money'
 import { prepareJpeg, uploadImage } from './upload'
 
 const base = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '')
-const pendingUploads = new WeakMap<object, Partial<Record<PhotoSlot, { key: string; expiresAt: number }>>>()
 type Endpoint = `/${string}`
 const write = (method: string, data: object) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) })
 
@@ -44,15 +43,19 @@ export function listingPayload(draft: ListingDraft, status: 'available' | 'draft
 async function pages(path: Endpoint, load: (path: Endpoint) => Promise<Page<ListingView>>) {
   const rows = new Map<string, Book>()
   let cursor: string | undefined
-  do {
+  for (let i = 0; i < 12; i++) {
     const page = await load(`${path}?limit=50${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`)
     for (const row of page.items) rows.set(row.id, asBook(row))
     cursor = page.cursor
-  } while (cursor && rows.size < 500)
+    if (!cursor || rows.size >= 500) break
+  }
   return { books: [...rows.values()], partial: Boolean(cursor) }
 }
 
-export const marketplace = {
+export function marketplaceFor(subject?: string) {
+  const authenticatedRequest = requestForSubject(subject)
+  const pendingUploads = new WeakMap<object, Partial<Record<PhotoSlot, { key: string; expiresAt: number }>>>()
+  return {
   list: (signal?: AbortSignal) => pages('/listings', path => publicRequest(path, signal)),
   async get(id: string, signal?: AbortSignal) { return asBook(await publicRequest(`/listings/${encodeURIComponent(id)}`, signal)) },
   async findBooks(isbn?: string) { return (await publicRequest<Page<BookRecord>>(`/books?limit=50${isbn ? `&isbn=${encodeURIComponent(isbn)}` : ''}`)).items },
@@ -92,4 +95,7 @@ export const marketplace = {
     return asBook(await authenticatedRequest(`/listings/${encodeURIComponent(book.id)}`, write('PATCH', { version: book.version, ...patch })) as ListingView)
   },
   delete: (book: Book) => authenticatedRequest(`/listings/${encodeURIComponent(book.id)}?version=${book.version}`, { method: 'DELETE' }),
+  }
 }
+
+export const marketplace = marketplaceFor()

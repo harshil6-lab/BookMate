@@ -8,7 +8,7 @@ export const plans = {
   lender: { name: 'Lender Pro', price: 9900, description: 'For lenders growing their shelf.', features: [`${percent(paidPlanRates.lenderBps)} lender commission`, 'Advanced earnings analytics', 'Bulk listings', 'Promoted listings'] },
 } as const
 export type PaidPlan = 'reader' | 'lender'
-export type Membership = { end: string; cancelling: boolean }
+export type Membership = { end: string; cancelling: boolean; expiredAt?: string }
 export type PlanCharge = { id: string; plan: PaidPlan; amount: Paise; at: string; from: string; until: string; kind: 'Upgrade' | 'Renewal' }
 export type Payout = { id: string; amount: Paise; requested: string; completed?: string; settlements: { id: string; title: string; amount: Paise }[] }
 export type FinanceAccount = { memberships: Partial<Record<PaidPlan, Membership>>; charges: PlanCharge[]; payouts: Payout[]; promoted: string[] }

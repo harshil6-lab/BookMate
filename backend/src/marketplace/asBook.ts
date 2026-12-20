@@ -10,7 +10,7 @@ export function asBook(item: ListingView): Book {
     language: book.language ?? 'Not specified', binding: book.binding ?? '', dimensions: book.dimensions,
     city: copy.city, university: copy.institution ?? '', area: copy.pickup, condition: copy.condition ?? 'Not specified',
     price: copy.pricePaise / 100, deposit: copy.depositPaise / 100, minDays: copy.minDays, maxDays: copy.maxDays,
-    paused: copy.status === 'draft' || copy.status === 'unavailable', listingStatus: copy.status,
+    paused: Boolean(item.moderated) || copy.status === 'draft' || copy.status === 'unavailable', listingStatus: copy.status,
     availability: copy.status === 'reserved' || copy.status === 'rented' ? 'On loan' : 'Available',
     owner: { id: item.ownerId, name: item.ownerName ?? 'Reader' },
     cover: '#173f35', tint: '#e9e8d9', coverInk: '#fff8e7', design: 1, distance: Infinity, verified: false, rating: null,

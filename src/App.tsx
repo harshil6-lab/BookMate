@@ -1,49 +1,74 @@
 import { ArrowRight, Bell, BookOpen, Bookmark, Check, CircleHelp, Crown, LogIn, LogOut, MapPin, Menu, Plus, Search, Sparkles, Users, X } from 'lucide-react'
-import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
-import { accountRoutes, publicRoutes } from './routes'
+import { Component, lazy, Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { accountRoutes, authPaths, disputeUrl, listPath, membershipPath, publicRoutes, rentalHref, type AuthPath } from './routes'
 import { categories, inr, type Book, type ListingDraft } from './catalog'
-import { marketplace } from './marketplace/api'
 import { useMarket } from './marketplace/useMarket'
 import { useRentals } from './rentals/useRentals'
 import { message as rentalError, type FinanceCommand, type RentalCommand } from './rentals/api'
 import { Avatar, Badge, buttonClass, Confirmation, CoverFallback, Dialog, Empty, ErrorState, fieldClass, IconButton, Skeleton } from './ui'
-import AuthPages, { authPaths, type AuthPath } from './AuthPages'
 import { authService } from './auth/cognito'
+import BrandLogo from './BrandLogo'
 import type { AuthenticatedReader as Reader } from './auth/identity'
 import { demoReaderEmail } from './demoIdentity'
-import Landing, { listPath, membershipPath } from './Landing'
-import ListingForm from './ListingForm'
 import { Action, ActionLink, sectionHref, withNext } from './publicUi'
-import Marketplace from './Marketplace'
-import Concierge, { type ConciergeTurn } from './Concierge'
 import { CssBook } from './MarketBookCard'
-import BookDetails from './BookDetails'
 import { addDays, businessDay, calculateRental, lenderName, listingPath, unavailable } from './listingDetails'
 import { draftKey, loadDraft } from './listingServices'
-import RentalWorkspace, { rentalHref } from './RentalWorkspace'
 import { labels, reservationConflict, type Rental, type Role } from './rentalLifecycle'
-import ReaderDashboard, { Impact } from './ReaderDashboard'
-import { Bookshelf, Listings } from './LibraryWorkspace'
 import { demoReader, emptyReader, listingHasOpenRental, readerFeed, readerSummary, type ReaderData } from './readerData'
-import CommunityHub from './CommunityHub'
-import { communityChange, communityPath, demoPerson, postVisible, seedCommunity, type Intent } from './communityState'
-import Messaging from './Messaging'
-import NotificationCenter from './NotificationCenter'
-import { filterNotices, rentalNotices } from './notificationModel'
-import { chatHref, clubThread, createMockRealtime, demoContactNames, getSettings, hasChatAccess, privateThread, unreadChat, type ChatCommand, type Notice, type Thread } from './realtime'
-import { Billing, Earnings, MembershipWorkspace } from './FinanceWorkspace'
+import { type Intent } from './communityState'
+import { useCommunity } from './community/useCommunity'
+import { toCommand } from './community/commands'
+import { filterNotices } from './notificationModel'
+import { useRealtime } from './realtime/useRealtime'
+import { chatHref, getSettings, unreadChat, type ChatCommand, type Thread } from './realtime'
 import { accountRates, emptyFinance, hasPlan, plans, type PaidPlan, type PlanAction } from './finance'
-import TrustWorkspace, { DisputeCenter, SafetySettings, disputeUrl } from './TrustWorkspace'
 import { canReadCase, terminalCase, type DisputeInput, type DisputeStatus } from './trustModel'
-import AdminWorkspace, { AdminAccess } from './AdminWorkspace'
-import { canRunAdmin, defaultAdminConfig, demoOperator, describeCommand, type AdminCommand, type AuditEntry, type VerificationRequest } from './adminModel'
+import { sendListingReport, useVerification } from './admin/useAdmin'
 
+const AuthPages = lazy(() => import('./AuthPages'))
+const Landing = lazy(() => import('./Landing'))
+const ListingForm = lazy(() => import('./ListingForm'))
+const Marketplace = lazy(() => import('./Marketplace'))
+const Concierge = lazy(() => import('./Concierge'))
+const BookDetails = lazy(() => import('./BookDetails'))
+const RentalWorkspace = lazy(() => import('./RentalWorkspace'))
+const ReaderDashboard = lazy(() => import('./ReaderDashboard'))
+const Impact = lazy(() => import('./ReaderDashboard').then(module => ({ default: module.Impact })))
+const Bookshelf = lazy(() => import('./LibraryWorkspace').then(module => ({ default: module.Bookshelf })))
+const Listings = lazy(() => import('./LibraryWorkspace').then(module => ({ default: module.Listings })))
+const CommunityHub = lazy(() => import('./CommunityHub'))
+const Messaging = lazy(() => import('./Messaging'))
+const NotificationCenter = lazy(() => import('./NotificationCenter'))
+const Billing = lazy(() => import('./FinanceWorkspace').then(module => ({ default: module.Billing })))
+const Earnings = lazy(() => import('./FinanceWorkspace').then(module => ({ default: module.Earnings })))
+const MembershipWorkspace = lazy(() => import('./FinanceWorkspace').then(module => ({ default: module.MembershipWorkspace })))
+const TrustWorkspace = lazy(() => import('./TrustWorkspace'))
+const DisputeCenter = lazy(() => import('./TrustWorkspace').then(module => ({ default: module.DisputeCenter })))
+const SafetySettings = lazy(() => import('./TrustWorkspace').then(module => ({ default: module.SafetySettings })))
+const AdminWorkspace = lazy(() => import('./AdminWorkspace'))
+const AdminAccess = lazy(() => import('./AdminWorkspace').then(module => ({ default: module.AdminAccess })))
 const BookModel = lazy(() => import('./BookModel'))
 const wrap = 'mx-auto w-full max-w-[1424px] px-5 sm:px-8 xl:px-14'
 const eyebrow = 'text-xs font-bold uppercase tracking-[0.19em] text-forest'
 const heading = 'font-editorial text-[clamp(2rem,4vw,2.65rem)] leading-tight font-semibold tracking-[-.025em] text-forest'
+class RouteErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() { return { failed: true } }
+  render() {
+    return this.state.failed ? <div className={`${wrap} py-9`}><ErrorState message="This page could not load." onRetry={() => window.location.reload()}/></div> : this.props.children
+  }
+}
+function RouteContent({ children }: { children: ReactNode }) {
+  return <RouteErrorBoundary><Suspense fallback={<div className={`${wrap} py-9`}><Skeleton label="Loading page"/></div>}>{children}</Suspense></RouteErrorBoundary>
+}
 const href = (path: string) => `#${path}`
-const getLocation = () => window.location.hash.slice(1) || '/'
+const getLocation = () => {
+  const hashRoute = window.location.hash.slice(1)
+  if (hashRoute) return hashRoute
+  if (import.meta.env.MODE !== 'hosting') return '/'
+  return (window.location.pathname.replace(/\/$/, '') || '/') + window.location.search
+}
 const navigate = (destination: string) => { window.location.hash = destination }
 const publicNav = [
   { path: '/marketplace', label: 'Marketplace', url: href('/marketplace'), icon: BookOpen },
@@ -56,9 +81,8 @@ const financePaths = ['/account/billing', '/account/earnings', membershipPath]
 const validNext = (candidate: string | null) => candidate && (['/', '/marketplace'].includes(candidate) || /^\/(?:community|admin)(?:\/[\w%-]+){0,2}$/.test(candidate.split('?')[0]) || /^\/books\/[\w-]+$/.test(candidate) || accountRoutes.some(item => item.path === candidate.split('?')[0])) ? candidate : '/account'
 
 function Brand() {
-  return <a href={href('/')} className="inline-flex min-h-11 shrink-0 items-center gap-2.5 text-forest" aria-label="BookLoop home">
-    <span className="grid size-9 place-items-center rounded-lg bg-forest text-paper"><BookOpen size={21} strokeWidth={1.7} /></span>
-    <span className="font-editorial text-[27px] leading-none font-bold tracking-[-.065em]">BookLoop<span className="text-[#91672c]">.</span></span>
+  return <a href={href('/')} className="inline-flex min-h-11 shrink-0 items-center gap-2.5 text-forest" aria-label="BookMate home">
+    <BrandLogo decorative/>
   </a>
 }
 
@@ -139,7 +163,7 @@ function Footer({ signedIn }: { signedIn: boolean }) {
       <div className="col-span-2 md:col-span-1"><Brand /><p className="mt-2 max-w-55 text-sm leading-relaxed text-muted">Knowledge never stops circulating.</p></div>
       {columns.map(column => <nav key={column.label} aria-label={`Footer: ${column.label}`}><p className="mb-1 text-sm font-semibold text-forest">{column.label}</p><div className="grid">{column.links.map(([label, url]) => <ActionLink key={label} href={url} className="w-fit font-normal text-muted hover:text-forest">{label}</ActionLink>)}</div></nav>)}
     </div>
-    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-rule py-2 text-sm text-muted"><p>© {new Date().getFullYear()} BookLoop</p><p>Marketplace and account preview · India</p><ActionLink href={href('/admin')}>Administration sandbox <ArrowRight size={14}/></ActionLink></div>
+    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-rule py-2 text-sm text-muted"><p>© {new Date().getFullYear()} BookMate</p><p>Marketplace and account preview · India</p><ActionLink href={href('/admin')}>Administration sandbox <ArrowRight size={14}/></ActionLink></div>
   </div></footer>
 }
 
@@ -193,34 +217,10 @@ export default function App() {
   const [reader, setReader] = useState<Reader | null>(null)
   const [sessionCheck, setSessionCheck] = useState<'checking' | 'ready' | 'failed'>('checking')
   const [sessionAttempt, setSessionAttempt] = useState(0)
-  const [community, setCommunity] = useState(seedCommunity)
-  const communityStore = useRef(community)
-  const communityIds = useRef<Record<string, string>>({ [demoReaderEmail]: demoPerson })
+
   const communityViewer = reader?.profile ? reader.id : ''
-  const clubMembers = (id: string) => communityStore.current.clubs.find(club => club.id === id)?.members ?? []
-  const [communications] = useState(() => createMockRealtime(clubMembers))
-  const realtime = useSyncExternalStore(communications.subscribe, communications.getSnapshot)
-  const sendChat = (command: ChatCommand) => communications.execute(communityViewer, command)
-  useEffect(() => () => communications.shutdown(), [communications])
-  const updateCommunity = (actor: string, action: Intent) => {
-    const changed = communityChange(communityStore.current, actor, action)
-    if (changed === communityStore.current) return false
-    communityStore.current = changed
-    setCommunity(changed)
-    return true
-  }
 
-
-  const [verification, setVerification] = useState<VerificationRequest[]>(() => [
-    { id: 'verify-demo-reader', email: demoReaderEmail, at: new Date(Date.now() - 7_200_000).toISOString(), status: 'Pending' },
-  ])
   const [adminSession, setAdminSession] = useState(false)
-  const [adminConfig, setAdminConfig] = useState(defaultAdminConfig)
-  const [adminAudit, setAdminAudit] = useState<AuditEntry[]>([])
-  const removedListings: Book[] = []
-  const [suspendedPeers, setSuspendedPeers] = useState<string[]>([])
-
-  const [reports, setReports] = useState<{ book: Book; text: string }[]>([])
   const [menu, setMenu] = useState<'navigation' | 'account' | 'search' | null>(null)
   const [search, setSearch] = useState(() => new URLSearchParams(getLocation().split('?')[1]).get('q') ?? '')
   const [draft, setDraft] = useState('')
@@ -228,23 +228,30 @@ export default function App() {
 
   const [listingViews, setListingViews] = useState<Record<string, number>>({})
   const [draftRefresh, setDraftRefresh] = useState(0)
-  const [conciergeHistory, setConciergeHistory] = useState<Record<string, ConciergeTurn[]>>({})
   const readerKey = reader?.id ?? ''
   const detailId = path.startsWith('/books/') ? path.slice(7) : ''
-  const market = useMarket(readerKey, detailId)
+  const readerWorkspace = !path.startsWith('/admin') && !authPaths.some(route => route === path)
+  const market = useMarket(readerKey, detailId, readerWorkspace)
+  const marketplace = market.api
   const catalogBooks = market.publicList.books
   const savedBooks = market.wishlist.books
   const myListings = market.mine.books
   const listings = [...catalogBooks, ...myListings].map(book => ({ email: book.owner?.id ?? '', book }))
   const pendingWishes = useRef(new Set<string>())
   const eligibleForAdmin = Boolean(reader?.roles.includes('admin'))
-  const adminPrincipal = eligibleForAdmin && adminSession && reader ? { ...demoOperator, id: reader.id, label: reader.profile?.name ?? reader.email } : null
-  const rentalData = useRentals(reader?.profile ? readerKey : '', Boolean(adminPrincipal))
+  const adminPrincipal = eligibleForAdmin && adminSession && reader ? { id: reader.id, label: reader.profile?.name ?? 'Administrator', roles: ['operator'] as const } : null
+  const verificationRequest = useVerification(path === '/account/trust' ? communityViewer : '')
+  const communityData = useCommunity(communityViewer, path, eligibleForAdmin)
+  const community = communityData.state
+  const clubMembers = (id: string) => community.clubs.find(club => club.id === id)?.members ?? []
+  const rentalData = useRentals(reader?.profile && !path.startsWith('/admin') ? readerKey : '', false, path === '/account/rentals' ? params.get('id') ?? '' : '')
+  const messaging = useRealtime(readerWorkspace ? communityViewer : '', path === '/account/messages' ? params.get('chat') ?? params.get('id') ?? '' : undefined, Boolean(adminPrincipal && path.startsWith('/admin')), () => void rentalData.refresh())
+  const realtime = messaging.state
+  const sendChat = (command: ChatCommand) => messaging.api.send(command)
   const rentals = rentalData.own?.rentals ?? []
   const cases = rentalData.own?.cases ?? []
   const today = rentalData.own?.today ?? businessDay(new Date())
   const finance = rentalData.own?.account ?? emptyFinance
-  const financeByEmail = rentalData.own ? { [readerKey]: finance } : {}
   const readerPlus = hasPlan(finance, 'reader', today)
   const lenderPro = hasPlan(finance, 'lender', today)
   const data = dataByEmail[readerKey] ?? emptyReader
@@ -255,18 +262,7 @@ export default function App() {
   const addActivity = (value: ReaderData, title: string, text: string, url: string): ReaderData => ({
     ...value, activity: [{ id: crypto.randomUUID(), title, text, href: url, at: new Date().toISOString() }, ...value.activity].slice(0, 40),
   })
-  const setSession = (nextReader: Reader | null) => {
-    if (nextReader?.profile) {
-      const profile = nextReader.profile
-      const firstProfile = !communityIds.current[nextReader.id]
-      const id = nextReader.id
-      communityIds.current[nextReader.id] = id
-      updateCommunity(id, { kind: 'profile', person: { id, name: profile.name, campus: profile.institution || profile.city, bio: profile.interests, interests: profile.categories, tint: '#e8e2cf', photo: profile.photo || undefined } })
-      if (firstProfile) communications.publishNotice(id, { id: 'reader-membership', category: 'Subscriptions', title: 'Your Free plan is active', text: 'Browse, borrow, lend, and join reading clubs. Optional upgrades use simulated billing only.', href: href(membershipPath), at: new Date().toISOString() })
-    }
-
-    setReader(nextReader)
-  }
+  const setSession = setReader
   useEffect(() => {
     let active = true
     void authService.restoreSession().then(restored => {
@@ -308,12 +304,15 @@ export default function App() {
     window.addEventListener('hashchange', onRoute)
     return () => window.removeEventListener('hashchange', onRoute)
   }, [])
+  const previousFocusedLocation = useRef(location)
+  const landingSection = path === '/' ? new URLSearchParams(query).get('section') : null
   useEffect(() => {
-    const section = path === '/' ? new URLSearchParams(query).get('section') : null
-    const target = section ? document.getElementById(section) : null
-    if (target) { target.scrollIntoView(); target.focus({ preventScroll: true }) }
-    else { window.scrollTo(0, 0); document.getElementById('main')?.focus({ preventScroll: true }) }
-  }, [location, path, query])
+    const navigated = previousFocusedLocation.current !== location
+    previousFocusedLocation.current = location
+    if (!navigated || landingSection) return
+    window.scrollTo(0, 0)
+    document.getElementById('main')?.focus({ preventScroll: true })
+  }, [location, landingSection])
   useEffect(() => {
     if (!path.startsWith('/books/')) return
     const book = market.detail?.book
@@ -364,8 +363,9 @@ export default function App() {
     event.preventDefault(); searchBooks(draft)
   }
   const signOut = async () => {
+    messaging.api.stop()
     try { await authService.signOut() }
-    catch { setToast('Could not sign out. Try again.'); return }
+    catch { messaging.api.start(); setToast('Could not sign out. Try again.'); return }
     setAdminSession(false); setReader(null); setRecentSearches([]); setRecentViews([]); setMenu(null); setToast('You’ve signed out.'); navigate('/')
   }
 
@@ -428,46 +428,7 @@ export default function App() {
     if (!item) return 'This case is not available to your account.'
     return actOnRental(item.rentalId, 'borrower', { kind: 'case', id, status, note })
   }
-  const executeAdmin = async (command: AdminCommand, input: string) => {
-    const reason = input.trim()
-    if (!adminPrincipal || !canRunAdmin(adminPrincipal, command)) return 'Your demo role cannot perform this action.'
-    if (reason.length < 8 || reason.length > 600) return 'Enter a reason of 8–600 characters.'
-    const at = new Date().toISOString()
-    switch (command.kind) {
-      case 'user.status': {
-        const person = communityStore.current.people.find(item => item.id === command.id)
-        if (!person) return 'Reader no longer exists.'
-        if (suspendedPeers.includes(command.id) === command.suspended) return 'This reader already has that status.'
-        setSuspendedPeers(previous => command.suspended ? [...previous, command.id] : previous.filter(id => id !== command.id))
-        break
-      }
-      case 'listing.remove': return 'Persistent listings must be updated by their owner.'
-      case 'post.moderate':
-        if (!updateCommunity(demoPerson, { kind: 'moderate', id: command.id, decision: command.decision })) return 'This report no longer allows that action.'
-        break
-      case 'chat.review': {
-        if (!communications.getSnapshot().reports.some(r => r.id === command.id && !r.reviewed)) return 'This report is no longer open.'
-        const issue = communications.execute(demoPerson, { action: 'report.review', id: command.id })
-        if (issue) return issue
-        break
-      }
-      case 'dispute.review': {
-        const issue = await updateDispute(command.id, command.status, reason, true, true)
-        if (issue) return issue
-        break
-      }
-      case 'verification.review':
-        if (!verification.some(v => v.id === command.id && v.status === 'Pending')) return 'This request is no longer pending.'
-        setVerification(previous => previous.map(v => v.id === command.id ? { ...v, status: command.status, reviewedAt: at, note: reason } : v))
-        break
-      case 'config.update':
-        if (adminConfig[command.id] === command.enabled) return 'That setting is already applied.'
-        if (command.id === 'registrationOpen') return 'Manage Cognito registration through authorized AWS administration.'
-        setAdminConfig(previous => ({ ...previous, [command.id]: command.enabled }))
-        break
-    }
-    setAdminAudit(previous => [{ id: `audit-${crypto.randomUUID().slice(0, 8)}`, actor: adminPrincipal.label, action: describeCommand(command), target: command.id, reason, at }, ...previous])
-  }
+
   const account = accountRoutes.find(route => route.path === path)
   const publicPage = publicRoutes.find(route => route.path === path)
   const isAdmin = path === '/admin' || path.startsWith('/admin/')
@@ -483,131 +444,53 @@ export default function App() {
     return Boolean(calculateRental(book, today, today, end, 'Pickup').quote) && !reservationConflict(rentals, book.id, today, end)
   }
   const prefs = getSettings(realtime, communityViewer)
-  const watchSnapshot = useRef(new Map<string, boolean>())
-  useEffect(() => {
-    const next = new Map<string, boolean>()
-    for (const [actor, settings] of Object.entries(realtime.settings)) for (const id of settings.watched) {
-      const book = catalogBooks.find(b => b.id === id)
-      if (!book) continue
-      const key = `${actor}:${id}`
-      const bookable = available(book)
-      next.set(key, bookable)
-      if (bookable && watchSnapshot.current.get(key) === false) communications.publishNotice(actor, {
-        id: `availability:${crypto.randomUUID()}`, category: 'Availability', title: 'A watched copy is available',
-        priority: Object.entries(communityIds.current).some(([email, id]) => id === actor && hasPlan(financeByEmail[email] ?? emptyFinance, 'reader', today)),
-        text: `${book.title} · Check the listing for available dates.`, href: href(listingPath(book)), at: new Date().toISOString(),
-      })
-    }
-    watchSnapshot.current = next
-  })
-  const readerId = (id: string) => id
-  const lenderId = (book: Book, email?: string | null) => (email && readerId(email)) || `lender:${book.id}`
-  const rentalPeers = (r: Rental) => [readerId(r.borrower), lenderId(r.book, r.lender)]
+
   const myRentals = summary.mine
-  const getThreadRental = (thread: Thread) => {
-    if (thread.kind !== 'direct' || !thread.bookId) return undefined
-    const matches = myRentals.filter(r => r.book.id === thread.bookId && rentalPeers(r).every(id => id && thread.peers.includes(id)))
-    return matches.find(r => r.id === thread.rentalId) ?? matches[0]
-  }
-  const openThread = (thread: Omit<Thread, 'messages' | 'at'>) => {
-    if (thread.kind === 'direct' && !realtime.threads.some(existing => existing.id === thread.id) && thread.peers.some(id => suspendedPeers.includes(id))) return 'New private contact is paused for this demo reader.'
-    const issue = sendChat({ action: 'thread.open', thread })
-    if (!issue) navigate(chatHref(thread.id).slice(1))
-    return issue
-  }
-  const startChat = (type: 'rental' | 'reader' | 'club', id: string) => {
+
+  const getThreadRental = (thread: Thread) => myRentals.find(r => r.id === thread.rentalId)
+    ?? myRentals.find(r => r.book.id === thread.bookId && r.lender && thread.peers.includes(r.borrower) && thread.peers.includes(r.lender))
+  const openChat = async (input: Parameters<typeof messaging.api.create>[0]) => {
     if (!communityViewer) return 'Sign in to start a conversation.'
-    if (type === 'club') {
-      const club = myClubs.find(c => c.id === id)
-      return club ? openThread({ id: clubThread(club.id), kind: 'club', name: club.name, clubId: club.id, bookId: club.bookId, peers: [] }) : 'Join this club before opening its group chat.'
-    }
-    if (type === 'reader') {
-      const person = community.people.find(p => p.id === id && p.id !== communityViewer)
-      return person ? openThread({ id: privateThread(communityViewer, id), kind: 'direct', name: 'BookLoop reader chat', peers: [communityViewer, id] }) : 'This reader is not available.'
-    }
-    const rental = myRentals.find(r => r.id === id)
-    if (!rental) return 'This rental is not available to your account.'
-    const [borrower, lender] = rentalPeers(rental)
-    if (!borrower) return 'This borrower is not available.'
-    return openThread({ id: privateThread(borrower, lender, rental.book.id), kind: 'direct', name: rental.book.title, peers: [borrower, lender], bookId: rental.book.id, rentalId: rental.id, names: { [borrower]: rental.borrowerName, [lender]: demoContactNames[lender] ?? rental.lenderName } })
+    try {
+      const thread = await messaging.api.create(input)
+      await messaging.api.refresh()
+      navigate(chatHref(thread.id).slice(1))
+    } catch (error) { return error instanceof Error ? error.message : 'Could not open this conversation.' }
+  }
+  const startChat = (type: 'rental' | 'reader' | 'club', id: string): Promise<string | undefined> => {
+    if (type === 'club' && !myClubs.some(club => club.id === id)) return Promise.resolve('Join the club to open its conversation.')
+    return openChat({ kind: type, target: id })
   }
   const contactListing = (book: Book) => {
-    const owner = listings.find(item => item.book.id === book.id)?.email
-    if (!communityViewer || owner === readerKey) return 'This lender is not available for chat.'
-    const lender = lenderId(book, owner)
-    const name = lenderName(book)
-    return openThread({ id: privateThread(communityViewer, lender, book.id), kind: 'direct', name: book.title, bookId: book.id, peers: [communityViewer, lender], names: { [lender]: demoContactNames[lender] ?? (name === unavailable ? 'BookLoop demo lender' : name) } })
+    if (!book.owner?.id || book.owner.id === readerKey) return 'This lender is not available for chat.'
+    void openChat({ kind: 'reader', target: book.owner.id, bookId: book.id }).then(issue => { if (issue) setToast(issue) })
+    return undefined
   }
-  const threads = realtime.threads.filter(thread => hasChatAccess(thread, communityViewer, clubMembers))
+  const threads = realtime.threads
   const myCases = cases.filter(item => canReadCase(item, rentals.find(r => r.id === item.rentalId), readerKey))
   const safetyContacts = [...new Map([
-    ...Object.entries(demoContactNames).map(([id, name]) => [id, { id, name }] as const),
     ...threads.flatMap(thread => Object.entries(thread.names ?? {}).map(([id, name]) => [id, { id, name }] as const)),
-    ...community.people.map(person => [person.id, { id: person.id, name: person.name }] as const),
   ]).values()].filter(contact => contact.id !== communityViewer)
   const safetySettings = <SafetySettings key={communityViewer} prefs={prefs} send={sendChat} contacts={safetyContacts}/>
-  const announce = (recipient: string, title: string, text: string, link: string, ref?: { post?: string; club?: string }) => {
-    if (recipient === communityViewer) return
-    communications.publishNotice(recipient, { id: `community:${crypto.randomUUID()}`, title, text, href: href(link), category: 'Community', at: new Date().toISOString(), source: communityViewer, ...ref })
-  }
   const social = {
-    state: community, viewer: communityViewer, books: catalogBooks, location,
-    available, openChat: (type: 'club' | 'reader', id: string) => { const issue = startChat(type, id); if (issue) setToast(issue) },
-    send: (action: Intent) => {
-      const before = communityStore.current
-      if (!updateCommunity(communityViewer, action)) return false
-      const after = communityStore.current
-      const name = after.people.find(p => p.id === communityViewer)?.name ?? 'A reader'
-      if (action.kind === 'follow' && after.follows[communityViewer]?.includes(action.id)) announce(action.id, `${name} followed you`, 'Open their reader profile.', communityPath('reader', communityViewer))
-      if (action.kind === 'like' || action.kind === 'comment') {
-        const post = after.posts.find(p => p.id === action.id)
-        if (post && (action.kind === 'comment' || post.likes.includes(communityViewer))) {
-          const parent = action.kind === 'comment' ? post.comments.find(c => c.id === action.entry.parent) : undefined
-          const recipients = new Set([post.author, ...(parent ? [parent.author] : [])])
-          recipients.forEach(id => announce(id, action.kind === 'like' ? `${name} liked your post` : `${name} joined the discussion`, 'Open the community discussion.', communityPath('post', post.id), { post: post.id }))
-        }
-      }
-      if (action.kind === 'approve') {
-        const club = after.clubs.find(c => c.id === action.id)
-        if (club) announce(action.person, action.yes ? 'Club membership approved' : 'Club membership declined', club.name, communityPath('club', club.id))
-      }
-      if (action.kind === 'post' && action.post.club) {
-        const club = after.clubs.find(c => c.id === action.post.club)
-        club?.members.forEach(id => announce(id, `New discussion in ${club.name}`, `${name} shared a club post.`, communityPath('post', action.post.id), { club: club.id, post: action.post.id }))
-      }
-      if (action.kind === 'membership') {
-        const club = communityStore.current.clubs.find(c => c.id === action.id)
-        if (club) {
-          const joined = club.members.includes(communityViewer)
-          const wasMember = before.clubs.find(c => c.id === action.id)?.members.includes(communityViewer)
-          if (joined || wasMember) updateData(value => addActivity(value, club.name, joined ? 'Joined reading club' : 'Left reading club', href(communityPath('club', club.id))))
-          if (joined && !wasMember) announce(club.host, 'A reader joined your club', `${name} · ${club.name}`, communityPath('club', club.id), { club: club.id })
-          if (club.pending.includes(communityViewer)) announce(club.host, 'New club join request', `${name} · ${club.name}`, communityPath('club', club.id), { club: club.id })
-        }
-      }
-      return true
+    ...communityData, viewer: communityViewer, staff: eligibleForAdmin, books: catalogBooks, location, available,
+    openChat: (type: 'club' | 'reader', id: string) => { void startChat(type, id).then(issue => { if (issue) setToast(issue) }) },
+    send: async (action: Intent) => {
+      try { return await communityData.command(await toCommand(action, community, communityViewer, catalogBooks, communityData.upload)) }
+      catch (error) { communityData.reportError(error); return false }
     },
   }
   const { timeline } = readerFeed(summary.mine, readerKey, data.activity, today)
-  const canSeeNotice = (n: Notice) => (!n.thread || threads.some(t => t.id === n.thread))
-    && (!n.club || clubMembers(n.club).includes(communityViewer))
-    && (!n.post || community.posts.some(p => p.id === n.post && postVisible(community, p, communityViewer)))
-  const notices = filterNotices(realtime, communityViewer, rentalNotices(myRentals, readerKey, today), canSeeNotice)
+  const notices = filterNotices(realtime, communityViewer, [], notice => !notice.thread || threads.some(t => t.id === notice.thread))
   const unread = notices.filter(n => !prefs.read.includes(n.id)).length
   const unreadMessages = threads.reduce((sum, thread) => sum + unreadChat(realtime, thread, communityViewer), 0)
   const markRead = (ids: string[]) => { sendChat({ action: 'notice.read', ids }) }
-  const shelfCategories = catalogBooks.filter(book => saved.has(book.id) || data.reading.some(entry => entry.bookId === book.id)).map(book => book.category)
-  const recommendationScore = (book: Book) => Number(Boolean(reader?.profile?.categories.includes(book.category))) * 4
-    + (readerPlus ? shelfCategories.filter(category => category === book.category).length * 3 + (book.city === reader?.profile?.city ? 2 : 0) : 0)
-  const recommendations = catalogBooks.filter(book => !book.paused && book.availability === 'Available' && !saved.has(book.id) && !myListings.some(item => item.id === book.id) && !reservationConflict(rentals, book.id, today, addDays(today, book.minDays)))
-    .sort((a, b) => recommendationScore(b) - recommendationScore(a) || b.popularity - a.popularity)
-  const recommended = [...new Set(recommendations.map(book => book.workId))].slice(0, readerPlus ? 6 : 3).flatMap(id => recommendations.find(book => book.workId === id) ?? [])
   const detail = detailId ? market.detail?.book ?? myListings.find(book => book.id === detailId && book.paused) : undefined
   const heroBook = catalogBooks.find(book => book.id === 'midnight') ?? catalogBooks[0]
   const featuredBooks = ['money', 'midnight', 'habits', 'small'].flatMap(id => catalogBooks.filter(book => book.id === id && !book.paused))
   const gateAccount = account && path !== membershipPath && !reader?.profile
   const listingDraft = path === '/account/listings' && reader?.profile ? loadDraft(reader.id, reader.profile) : null
-  const ownVerification = verification.find(v => v.email === readerKey)
+  const ownVerification = verificationRequest.record
   const needsRentals = Boolean(reader?.profile && account && path !== '/account/settings')
   const accountSource = path === '/account/listings' ? market.mine : path === '/account/bookshelf' ? market.wishlist : undefined
   if ((authPath || isAdmin || gateAccount) && sessionCheck !== 'ready') return <main className={`${wrap} py-9`}>
@@ -616,38 +499,30 @@ export default function App() {
       <Action className="mt-3" onClick={() => { setSessionCheck('checking'); setSessionAttempt(attempt => attempt + 1) }}>Retry</Action>
     </>}
   </main>
-  if (isAdmin && adminPrincipal && (rentalData.loading || rentalData.error)) return <main className={`${wrap} py-9`}>
-    {rentalData.loading ? <Skeleton label="Loading rental administration"/> : <><ErrorState message={rentalData.error!}/><Action onClick={() => void rentalData.refresh()}>Retry</Action></>}
-  </main>
-  if (isAdmin) return adminPrincipal ? <AdminWorkspace path={path} initialRecord={params.get('record')} principal={adminPrincipal} leave={() => setAdminSession(false)} execute={executeAdmin}
-    data={{ today, books: catalogBooks, removed: removedListings, rentals: [...new Map([...rentals, ...(rentalData.queue?.rentals ?? [])].map(r => [r.id, r])).values()], finance: financeByEmail, community, accounts: [], profiles: communityIds.current, suspendedPeers, cases: rentalData.queue?.cases ?? [], verification, config: adminConfig, audit: adminAudit, listingReports: reports, chatReports: realtime.reports }}/> :
-    <AdminAccess canEnter={eligibleForAdmin} signInHref={!reader ? withNext('/signin', location) : undefined} enter={() => {
-      if (!eligibleForAdmin) return
-      setAdminSession(true)
-      setAdminAudit(previous => [{ id: `audit-${crypto.randomUUID().slice(0, 8)}`, actor: demoOperator.label, action: 'Opened demo administration', target: 'Session sandbox', reason: 'Started an explicit demo operator session.', at: new Date().toISOString() }, ...previous])
-    }}/>
+
+  if (isAdmin) return <RouteContent key={location}>{adminPrincipal ? <AdminWorkspace path={path} initialRecord={params.get('record')} principal={adminPrincipal} leave={() => setAdminSession(false)}/> :
+    <AdminAccess canEnter={eligibleForAdmin} signInHref={!reader ? withNext('/signin', location) : undefined} enter={() => setAdminSession(eligibleForAdmin)}/>}</RouteContent>
   return <div className="flex min-h-dvh flex-col">
     <a href="#main" onClick={event => { event.preventDefault(); document.getElementById('main')?.focus() }} className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:bg-white focus:p-3">Skip to content</a>
     <Header path={path} reader={reader} unread={unread} onSearch={() => { setDraft(search); setMenu('search') }} onMenu={setMenu}/>
     <main id="main" tabIndex={-1} className="flex-1 focus:outline-none">
+      <RouteContent key={path}>
       {path === '/' && market.publicList.error && <div className={`${wrap} pt-4`}><ErrorState message={market.publicList.error}/><Action className="mt-2" onClick={market.publicList.retry}>Retry marketplace</Action></div>}
-      {reader && accountSource?.partial && <p className={`${wrap} py-3 text-sm text-muted`}>Showing the first 500 records.</p>}
+      {reader && accountSource?.partial && <p className={`${wrap} py-3 text-sm text-muted`}>Showing {accountSource.books.length} loaded records. This collection has more results.</p>}
       {reader && accountSource?.error && <div className={`${wrap} pt-4`}><ErrorState message={accountSource.error}/><Action className="mt-2" onClick={accountSource.retry}>Retry</Action></div>}
+      {account && communityViewer && messaging.error && ['/account/messages', '/account/notifications', '/account/trust', '/account/settings'].includes(path) && <div className={`${wrap} pt-4`}><ErrorState message={messaging.error}/><Action className="mt-2" onClick={() => void messaging.api.refresh()}>Retry</Action></div>}
       {needsRentals && rentalData.error && <div className={`${wrap} pt-4`}><ErrorState message={rentalData.error}/><Action className="mt-2" onClick={() => void rentalData.refresh()}>Retry rental records</Action></div>}
-      {path === '/' ? <Landing signedIn={Boolean(reader)} featured={<BookGrid books={featuredBooks} featured {...actions}/>} onSearch={searchBooks} onOpenModel={() => heroBook ? openBook(heroBook, true) : navigate('/marketplace')}/> :
+      {path === '/' ? <Landing section={landingSection} signedIn={Boolean(reader)} featured={<BookGrid books={featuredBooks} featured {...actions}/>} onSearch={searchBooks} onOpenModel={() => heroBook ? openBook(heroBook, true) : navigate('/marketplace')}/> :
         path === '/marketplace' ? <Marketplace key={location} actions={actions} search={search} onSearch={updateSearch} initialCategory={category} source={market.publicList} profile={reader?.profile ?? null} promoted={promotedIds} recentSearches={recentSearches} clearHistory={() => setRecentSearches([])} viewed={recentViews.flatMap(book => catalogBooks.find(item => item.id === book.id && !item.paused) ?? [])}/> :
-        path === '/concierge' ? <Concierge key={readerKey} history={conciergeHistory[readerKey] ?? []}
-          context={{ inventory: catalogBooks, today, city: reader?.profile?.city ?? '', rates: ratesFor, reserved: (book, start, end) => reservationConflict(rentals, book.id, start, end) }}
-          onTurn={turn => setConciergeHistory(state => ({ ...state, [readerKey]: [...(state[readerKey] ?? []).filter(item => item.id !== turn.id), turn] }))}
-          onClear={() => setConciergeHistory(state => ({ ...state, [readerKey]: [] }))}
+        path === '/concierge' ? <Concierge key={readerKey} subject={readerKey} inventory={catalogBooks} homeCity={reader?.profile?.city}
           onPreview={book => openBook(book, true)}/> :
-        detail ? <BookDetails key={detail.id} book={detail} books={catalogBooks} saved={saved.has(detail.id)} toggleSaved={() => actions.toggle(detail)}
-          discussionCount={community.posts.filter(post => post.workId === detail.workId && postVisible(community, post, communityViewer)).length}
+        detail ? <BookDetails key={detail.id} subject={readerKey} book={detail} books={catalogBooks} saved={saved.has(detail.id)} toggleSaved={() => actions.toggle(detail)}
+          discussionCount={community.posts.filter(post => post.workId === detail.workId).length}
           signedIn={Boolean(reader?.profile)} signInPath={reader ? '/onboarding' : '/signin'} own={myListings.some(book => book.id === detail.id)}
           rates={ratesFor(detail)} reserved={(start, end) => reservationConflict(rentals, detail.id, start, end)}
           onMessage={() => contactListing(detail)} watched={prefs.watched.includes(detail.id)}
-          onWatch={() => { sendChat({ action: 'availability.watch', id: detail.id }); setToast(prefs.watched.includes(detail.id) ? 'Availability watch removed.' : 'Watching this copy in this demo session.') }}
-          onReport={text => setReports(current => [...current, { book: detail, text }])}
+          onWatch={() => { sendChat({ action: 'availability.watch', id: detail.id }); setToast(prefs.watched.includes(detail.id) ? 'Availability watch removed.' : 'Copy added to your watch list.') }}
+          onReport={text => sendListingReport(readerKey, detail.id, text)}
           onQuote={async ({ start, end, method }) => (await rentalData.api.quote({ listingId: detail.id, start, end, method })).quote}
           onRequest={async ({ start, end, method }) => {
             if (!reader?.profile) return 'Sign in to request this copy.'
@@ -662,14 +537,14 @@ export default function App() {
         authPath ? <AuthPages key={location} path={authPath} reader={reader} next={next} resetComplete={params.get('reset') === 'success'} emailVerified={params.get('verified') === 'success'} navigate={navigate} onSession={setSession}/> :
         communityRoute ? <CommunityHub key={location} social={social} path={path} query={params.get('q') ?? ''} campus={reader?.profile?.institution ?? ''}/> :
         path === membershipPath && !reader?.profile ? <div className={`${wrap} py-9 sm:py-12`}><MembershipWorkspace account={emptyFinance} today={today} email="" profileReady={false} signedIn={Boolean(reader)} onAction={managePlan}/></div> :
-        gateAccount ? <div className={`${wrap} py-9`}><PageTitle label={account.label} description={account.description} tag="Reader workspace"/><div className="mt-5"><Empty title={reader ? 'Complete your reader profile' : 'Sign in to your BookLoop account'}>
+        gateAccount ? <div className={`${wrap} py-9`}><PageTitle label={account.label} description={account.description} tag="Reader workspace"/><div className="mt-5"><Empty title={reader ? 'Complete your reader profile' : 'Sign in to your BookMate account'}>
           <p>One account lets you borrow books and lend from your own shelf.</p><div className="mt-3 flex flex-wrap justify-center gap-2"><ActionLink variant="primary" href={withNext(reader ? '/onboarding' : '/signin', location)}>{reader ? 'Set up profile' : 'Sign In'} <ArrowRight size={17}/></ActionLink>{!reader && <ActionLink variant="secondary" href={withNext('/signup', location)}>Get Started</ActionLink>}</div>
         </Empty></div></div> :
-        path === listPath && reader?.profile ? <ListingForm key={reader.id} profile={reader.profile} email={reader.id} inventory={catalogBooks} lenderBps={accountRates(emptyFinance, finance, today).lenderBps} onPublish={async (book, status, photos) => { await publishCopy(book, status, photos); navigate('/account/listings' + (status === 'draft' ? '?tab=Draft' : '')) }}/> :
+        path === listPath && reader?.profile ? <ListingForm key={reader.id} profile={reader.profile} email={reader.id} lenderBps={accountRates(emptyFinance, finance, today).lenderBps} onPublish={async (book, status, photos) => { await publishCopy(book, status, photos); navigate('/account/listings' + (status === 'draft' ? '?tab=Draft' : '')) }}/> :
         reader && (accountSource?.loading || needsRentals && rentalData.loading) ? <div className={`${wrap} py-9`}><Skeleton label="Loading your account records"/></div> :
         needsRentals && rentalData.error && !rentalData.own ? null :
         account ? <Workspace path={path} reader={reader} counts={{ '/account/notifications': unread, '/account/messages': unreadMessages }}>{!['/account', '/account/trust', '/account/disputes'].includes(path) && !financePaths.includes(path) && <PageTitle label={account.label} description={account.description} tag="Reader workspace"/>}
-          {path === '/account' && reader?.profile ? <ReaderDashboard profile={reader.profile} email={reader.email} summary={summary} read={prefs.read} books={recommended} actions={actions} notices={notices} timeline={timeline} onRead={markRead} plus={readerPlus}/> :
+          {path === '/account' && reader?.profile ? <ReaderDashboard profile={reader.profile} email={reader.email} subject={readerKey} bookshelf={data.reading.flatMap(entry => entry.bookId ?? [])} summary={summary} read={prefs.read} books={catalogBooks} actions={actions} notices={notices} timeline={timeline} onRead={markRead}/> :
             path === '/account/bookshelf' ? <Bookshelf key={readerKey} tab={params.get('tab')} entries={data.reading} goal={data.goal} wishlist={savedBooks} owned={myListings} catalogBooks={catalogBooks} actions={actions} signedIn={Boolean(reader?.profile)} clearWishlist={() => setConfirm(true)} plus={readerPlus}
               saveGoal={goal => { updateData(value => ({ ...value, goal })); setToast('Reading goal saved.') }}
               saveEntry={entry => { updateData(value => ({ ...value, reading: value.reading.some(item => item.id === entry.id) ? value.reading.map(item => item.id === entry.id ? entry : item) : [...value.reading, entry] })); setToast('Bookshelf updated.'); navigate(`/account/bookshelf?tab=${encodeURIComponent(entry.status)}`) }}
@@ -682,8 +557,8 @@ export default function App() {
               }} onDiscard={() => {
               try { localStorage.removeItem(draftKey(reader.id)); setDraftRefresh(n => n + 1); setToast('Draft discarded.') } catch { setToast('Could not remove the draft from this device.') }
             }}/> :
-            path === '/account/rentals' && reader ? <RentalWorkspace rentals={rentals} email={reader.id} id={params.get('id')} view={rentalView} tab={params.get('tab')} onCommand={actOnRental} onInvoice={async (id, ref) => (await rentalData.api.invoice(id, ref)).invoice} onMessage={id => startChat('rental', id)}/> :
-            path === '/account/trust' && reader?.profile ? <TrustWorkspace key={readerKey} name={reader.profile.name} email={readerKey} rentals={rentals} community={community} viewer={communityViewer} verification={ownVerification} verify={() => setVerification(state => state.some(v => v.email === readerKey && v.status !== 'Declined') ? state : [{ id: `verify-${crypto.randomUUID().slice(0, 8)}`, email: readerKey, at: new Date().toISOString(), status: 'Pending' }, ...state])} safety={safetySettings}
+            path === '/account/rentals' && reader ? <RentalWorkspace rentals={rentals} email={reader.id} id={params.get('id')} view={rentalView} tab={params.get('tab')} onCommand={actOnRental} onInvoice={async (id, ref) => (await rentalData.api.invoice(id, ref)).invoice} onMessage={id => { void startChat('rental', id).then(issue => { if (issue) setToast(issue) }); return undefined }}/> :
+            path === '/account/trust' && reader?.profile ? <TrustWorkspace key={readerKey} name={reader.profile.name} email={readerKey} rentals={rentals} community={community} viewer={communityViewer} verification={ownVerification} verificationIssue={verificationRequest.issue} verify={() => void verificationRequest.submit()} safety={safetySettings}
               reportCounts={{ cases: myCases.filter(item => !terminalCase(item)).length, readers: realtime.reports.filter(item => item.by === communityViewer).length, posts: community.reports.filter(item => item.from === communityViewer).length }}/> :
             path === '/account/disputes' && reader ? <DisputeCenter key={`${readerKey}:${location}`} cases={myCases} rentals={myRentals} email={readerKey} rentalRef={params.get('rental')} selectedId={params.get('case') ?? myCases.find(item => item.rentalId === params.get('rental'))?.id ?? null} file={submitDispute} update={updateDispute}/> :
             path === '/account/impact' && reader ? <Impact summary={summary} email={reader.id} circles={circles}/> :
@@ -692,24 +567,29 @@ export default function App() {
               onComplete={eligibleForAdmin ? id => changeFinance({ kind: 'completePayout', id, owner: readerKey }, 'Sandbox payout completed.') : undefined}/> :
             path === '/account/billing' && reader ? <Billing key={`${readerKey}:${params.get('tab') ?? ''}`} rentals={rentals} account={finance} email={readerKey} today={today} initialTab={params.get('tab')}/> :
             path === membershipPath && reader ? <MembershipWorkspace key={readerKey} account={finance} today={today} email={readerKey} profileReady signedIn onAction={managePlan}/> :
+            path === '/account/notifications' && messaging.loading ? <Skeleton label="Loading notifications"/> :
             path === '/account/notifications' ? <NotificationCenter key={communityViewer} notices={notices} prefs={prefs} books={catalogBooks} send={sendChat}/> :
             path === '/account/settings' && reader?.profile ? <div className="mt-5 space-y-4"><div className="rounded-lg border border-rule bg-white p-5"><div className="flex items-center gap-3"><ReaderAvatar reader={reader} key={reader.profile.photo}/><div className="min-w-0"><p className="text-sm font-semibold text-forest">{reader.profile.name}</p><p className="break-all text-sm text-muted">{reader.email}</p></div></div><p className="mt-4 text-sm text-muted">{reader.profile.city}{reader.profile.institution ? ` · ${reader.profile.institution}` : ''}</p><div className="mt-4 flex flex-wrap gap-2"><ActionLink href={withNext('/onboarding', path)} variant="secondary">Edit profile</ActionLink><ActionLink href={href('/account/trust')}>Account verification <ArrowRight size={16}/></ActionLink></div></div>{safetySettings}</div> :
-            path === '/account/messages' ? <Messaging key={communityViewer} state={realtime} actor={communityViewer} email={readerKey} people={community.people} threads={threads} books={catalogBooks} selected={params.get('chat') ?? params.get('id')} members={clubMembers} getRental={getThreadRental} send={sendChat} start={startChat} choices={[
-              ...myRentals.map(r => ({ type: 'rental' as const, id: r.id, name: r.book.title, detail: `${r.borrower === readerKey ? demoContactNames[lenderId(r.book, r.lender)] ?? r.lenderName : r.borrowerName} · ${labels[r.status]}` })),
-              ...community.people.filter(p => p.id !== communityViewer).map(p => ({ type: 'reader' as const, id: p.id, name: p.name, detail: p.campus })),
+            path === '/account/messages' && messaging.loading ? <Skeleton label="Loading conversations"/> :
+            path === '/account/messages' ? <Messaging key={communityViewer} state={realtime} actor={communityViewer} email={readerKey} people={community.people} threads={threads} books={catalogBooks} selected={params.get('chat') ?? params.get('id')} members={clubMembers} getRental={getThreadRental} send={sendChat} start={startChat}
+              status={messaging.status} loaded={messaging.api.loaded} more={messaging.api.hasMore} loadMore={messaging.api.older} typing={messaging.api.typing}
+              invitations={messaging.invitations} memberAction={messaging.api.members} newGroup={name => openChat({ kind: 'group', name, id: crypto.randomUUID() })} choices={[
+              ...myRentals.map(r => ({ type: 'rental' as const, id: r.id, name: r.book.title, detail: `${r.borrower === readerKey ? r.lenderName : r.borrowerName} · ${labels[r.status]}` })),
+              ...safetyContacts.map(p => ({ type: 'reader' as const, id: p.id, name: p.name })),
               ...myClubs.map(c => ({ type: 'club' as const, id: c.id, name: c.name, detail: `${c.private ? 'Private' : 'Public'} club · ${c.members.length} members` })),
             ]}/> : <RoutePreview label={account.label}/>}
-        </Workspace> : publicPage ? <div className={`${wrap} py-9`}><PageTitle label={publicPage.label} description={publicPage.description} tag="Discover BookLoop"/><RoutePreview label={publicPage.label}/></div> :
-        <div className={`${wrap} py-9`}><Empty title="This page isn’t in the catalog"><a className={buttonClass.secondary} href={href('/')}>Back to BookLoop</a></Empty></div>}
+        </Workspace> : publicPage ? <div className={`${wrap} py-9`}><PageTitle label={publicPage.label} description={publicPage.description} tag="Discover BookMate"/><RoutePreview label={publicPage.label}/></div> :
+        <div className={`${wrap} py-9`}><Empty title="This page isn’t in the catalog"><a className={buttonClass.secondary} href={href('/')}>Back to BookMate</a></Empty></div>}
+      </RouteContent>
     </main>
     <div className={detail ? 'pb-20 md:pb-0' : ''}><Footer signedIn={Boolean(reader)}/></div>
     {menu === 'search' && <Dialog title="Find a book" onClose={() => setMenu(null)}><form onSubmit={submitSearch}>
       <label htmlFor="search-books" className="mb-2 block text-sm font-medium">Search by title, author, ISBN, subject or keyword</label>
       <div className="flex flex-wrap gap-2 sm:flex-nowrap"><input autoFocus id="search-books" type="search" className={fieldClass} value={draft} onChange={event => setDraft(event.target.value)} placeholder="Try Midnight Library" /><button className={buttonClass.primary} type="submit"><Search size={17}/>Search</button></div>
     </form></Dialog>}
-    {(menu === 'account' || menu === 'navigation') && <Dialog drawer title={menu === 'account' ? 'Your account' : 'BookLoop navigation'} onClose={() => setMenu(null)}>
+    {(menu === 'account' || menu === 'navigation') && <Dialog drawer title={menu === 'account' ? 'Your account' : 'BookMate navigation'} onClose={() => setMenu(null)}>
       {reader && <div className="mb-3 flex items-center gap-3 rounded-md bg-mosswash p-3"><ReaderAvatar reader={reader} key={reader.profile?.photo}/><div className="min-w-0"><p className="truncate text-sm font-semibold text-forest">{reader.profile?.name ?? reader.email}</p><p className="text-sm text-muted">Reader account</p></div></div>}
-      <nav aria-label="All BookLoop destinations" className="grid gap-0.5">
+      <nav aria-label="All BookMate destinations" className="grid gap-0.5">
         {menu === 'navigation' && publicNav.map(({ path: link, label, url, icon: Icon }) => <ActionLink key={link} variant="quiet" className="justify-start" href={url} aria-current={path === link ? 'page' : undefined} onClick={() => setMenu(null)}><Icon size={17}/>{label}</ActionLink>)}
         {reader ? <>
           {accountRoutes.map(({ path: link, label, icon: Icon }) => <ActionLink key={link} variant="quiet" className={`justify-start ${path === link ? 'bg-mosswash' : ''}`} href={href(link)} aria-current={path === link ? 'page' : undefined} onClick={() => setMenu(null)}><Icon size={17}/>{label}</ActionLink>)}

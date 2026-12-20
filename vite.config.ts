@@ -1,4 +1,4 @@
-import { defineConfig, type HtmlTagDescriptor, type Plugin } from 'vite'
+import { defineConfig, loadEnv, type HtmlTagDescriptor, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import fs from 'node:fs'
@@ -11,16 +11,37 @@ import siteConfiguration from './.figma/make/site.json'
 export default defineConfig(({ mode }) => {
   // .figma/make/deploy-preview passes `--mode development` for cached-preview builds.
   const emitSourcemaps = mode === 'development'
+  const hosting = mode === 'hosting'
+  const publicKeys = ['VITE_API_BASE_URL', 'VITE_AWS_REGION', 'VITE_COGNITO_USER_POOL_ID', 'VITE_COGNITO_CLIENT_ID', 'VITE_WS_URL']
+  const hostingEnv: Record<string, string> = {}
+  if (hosting) {
+    for (const key of publicKeys) {
+      const value = process.env[key]?.trim()
+      if (!value) throw new Error(`Missing public hosting configuration ${key}.`)
+      hostingEnv[key] = value
+    }
+  }
 
   return {
-    base: process.env.FIGMA_PUBLIC_URL ? `${process.env.FIGMA_PUBLIC_URL}/` : '/',
+    base: !hosting && process.env.FIGMA_PUBLIC_URL ? `${process.env.FIGMA_PUBLIC_URL}/` : '/',
+    ...(hosting ? {
+      envDir: false as const,
+      envPrefix: [],
+      define: Object.fromEntries(Object.entries(hostingEnv).map(([name, value]) => [`import.meta.env.${name}`, JSON.stringify(value)])),
+    } : {}),
     build: {
       sourcemap: emitSourcemaps ? 'inline' : false,
       minify: !emitSourcemaps,
+      rolldownOptions: {
+        output: {
+          codeSplitting: { groups: [{ name: 'three-core', test: /[\\/]three[\\/]build[\\/]three\.core\.js$/ }] },
+        },
+      },
     },
     plugins: [
-react(),
+      react(),
       tailwindcss(),
+      productionSecurityHeaders(hosting ? hostingEnv : loadEnv(mode, process.cwd(), 'VITE_')),
       figmaSiteConfiguration(siteConfiguration),
       figmaPublicDirSync(),
       figmaErrorOverlayReplay(),
@@ -46,11 +67,38 @@ react(),
       },
     },
     preview: {
+      headers: { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' },
       host: process.env.FIGMA_DEV_SERVER_HOST || '0.0.0.0',
       port: parseInt(process.env.PORT || '8443'),
     },
   }
 })
+
+function productionSecurityHeaders(env: Record<string, string>): Plugin {
+  const region = /^[a-z]{2}(?:-[a-z]+)+-\d+$/.test(env.VITE_AWS_REGION ?? '') ? env.VITE_AWS_REGION : 'ap-south-1'
+  const connection = new Set([
+    "'self'", `https://cognito-idp.${region}.amazonaws.com`, `wss://*.execute-api.${region}.amazonaws.com`,
+    `https://*.s3.${region}.amazonaws.com`, `https://s3.${region}.amazonaws.com`, 'https://*.s3.amazonaws.com',
+  ])
+  for (const value of [env.VITE_API_BASE_URL, env.VITE_WS_URL]) {
+    if (!value) continue
+    const url = new URL(value)
+    const loopback = ['localhost', '127.0.0.1'].includes(url.hostname)
+    if (['https:', 'wss:'].includes(url.protocol) || (loopback && ['http:', 'ws:'].includes(url.protocol))) connection.add(url.origin)
+  }
+  return {
+    name: 'bookmate-security-headers',
+    apply: 'build',
+    transformIndexHtml: () => [
+      { tag: 'meta', attrs: { 'http-equiv': 'Content-Security-Policy', content: [
+        "default-src 'self'", "base-uri 'self'", "object-src 'none'", "script-src 'self'", "form-action 'self'",
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com", "font-src 'self' https://fonts.gstatic.com",
+        "img-src 'self' data: blob: https:", `connect-src ${[...connection].join(' ')}`,
+      ].join('; ') }, injectTo: 'head-prepend' },
+      { tag: 'meta', attrs: { name: 'referrer', content: 'no-referrer' }, injectTo: 'head' },
+    ],
+  }
+}
 
 type FigmaSiteConfiguration = {
   title?: string
@@ -93,9 +141,8 @@ function figmaSiteConfiguration(config: FigmaSiteConfiguration): Plugin {
 
   const title = config.title ?? "Figma Make App"
   const description = config.description ?? ''
-  // Imported HTML keeps its own favicon. New Makes use PNG because Google Search does not
-  // support SVG favicons, even though browsers do.
-  const favicon = config.icons?.icon ?? '/favicon.png'
+  // Use the configured PNG if the page does not declare icons.
+  const favicon = config.icons?.icon ?? '/favicon-32x32.png'
   const socialImage = config.openGraph?.image ?? ''
   const language = sanitizeHtmlValue(config.language) || 'en'
   const googleAnalyticsId = sanitizeHtmlValue(config.analytics?.googleAnalyticsId)
@@ -142,7 +189,7 @@ function figmaSiteConfiguration(config: FigmaSiteConfiguration): Plugin {
         if (config.robots?.index === false) {
           tags.push({ tag: 'meta', attrs: { name: 'robots', content: 'noindex, nofollow' }, injectTo: 'head' })
         }
-        if (favicon) {
+        if (favicon && !/<link\b[^>]*\brel=["']icon["']/i.test(result)) {
           tags.push({ tag: 'link', attrs: { rel: 'icon', href: favicon }, injectTo: 'head' })
         }
         if (title) {

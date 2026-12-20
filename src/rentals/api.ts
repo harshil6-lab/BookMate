@@ -4,7 +4,7 @@ import type { FinanceAccount } from '../finance'
 import type { RentalQuote } from '../listingDetails'
 import type { Rental } from '../rentalLifecycle'
 import type { Dispute, Evidence } from '../trustModel'
-import { authenticatedRequest } from '../auth/cognito'
+import { requestForSubject } from '../auth/cognito'
 import { ApiError } from '../auth/apiClient'
 import { prepareJpeg, uploadImage } from '../marketplace/upload'
 
@@ -17,7 +17,8 @@ const post = (data: object, key?: string): RequestInit => ({
 })
 export const message = (error: unknown) => error instanceof Error ? error.message : 'The rental service is unavailable. Try again.'
 
-export function rentalApi() {
+export function rentalApi(subject: string) {
+  const authenticatedRequest = requestForSubject(subject)
   const pending = new Map<string, { key: string; expires: number }>()
   const uploads = new WeakMap<Evidence, Map<string, { key: string; expires: number }>>()
   const attempts = new Map<string, Promise<Acknowledgement>>()

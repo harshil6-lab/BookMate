@@ -17,7 +17,8 @@ const muted = 'text-sm leading-relaxed text-muted [overflow-wrap:anywhere]'
 const label = 'block text-sm font-semibold text-forest'
 const stamp = (at: string) => new Date(at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })
 const rentalUrl = (id: string, lender = false) => routeHref(`/account/rentals?id=${encodeURIComponent(id)}${lender ? '&view=lender' : ''}`)
-export const disputeUrl = (query = '') => `/account/disputes${query ? `?${query}` : ''}`
+export { disputeUrl } from './routes'
+import { disputeUrl } from './routes'
 
 function SafetyHeader({ disputes = false }: { disputes?: boolean }) {
   const Icon = disputes ? Scale : ShieldCheck
@@ -26,7 +27,7 @@ function SafetyHeader({ disputes = false }: { disputes?: boolean }) {
       <circle cx="146" cy="99" r="76" stroke="currentColor"/><circle cx="146" cy="99" r="65" stroke="currentColor" strokeDasharray="2 5"/><circle cx="146" cy="99" r="56" stroke="currentColor"/>
       <path d="M146 61c-14 8-27 11-34 13v23c0 20 13 35 34 46 21-11 34-26 34-46V74c-7-2-20-5-34-13Zm-14 39 10 10 20-22m-96 20v16m-8-8h16m120-65v14m-7-7h14" stroke="currentColor" strokeWidth="1.5"/>
     </svg>
-    <p className="flex items-center gap-2 text-sm font-semibold tracking-[.14em] text-[#f0d39f] uppercase"><Icon size={18}/> BookLoop Trust &amp; Safety</p>
+    <p className="flex items-center gap-2 text-sm font-semibold tracking-[.14em] text-[#f0d39f] uppercase"><Icon size={18}/> BookMate Trust &amp; Safety</p>
     <h1 className="mt-2 font-editorial text-4xl font-semibold tracking-tight sm:text-5xl">{disputes ? 'Dispute Center' : 'Trust Profile'}</h1>
     <p className="mt-2 max-w-[33ch] text-sm leading-relaxed sm:max-w-[60%] sm:text-base">{disputes ? 'Document a rental issue and follow what happens next.' : 'See what builds trust across your rentals and reading community.'}</p>
     <nav aria-label="Trust and safety sections" className="mt-4 flex flex-wrap gap-2">
@@ -110,15 +111,15 @@ export function SafetySettings({ prefs, send, contacts }: { prefs: ContactSettin
     </Panel>
     <Panel heading="Blocked readers" icon={<Users size={20}/>}>
       <p className={muted}>Blocking stops private messages in both directions and hides messages in shared group chats. Existing rentals aren’t cancelled.</p>
-      {prefs.blocked.length ? <ul className="divide-y divide-rule">{prefs.blocked.map(id => <li key={id} className="flex flex-wrap items-center justify-between gap-2"><span className={muted}>{contacts.find(c => c.id === id)?.name ?? 'BookLoop reader'}</span><Action variant="quiet" onClick={() => setFeedback(send({ action: 'reader.block', target: id }) ?? 'Reader unblocked.')}>Unblock</Action></li>)}</ul> : <p className={muted}>No blocked readers.</p>}
+      {prefs.blocked.length ? <ul className="divide-y divide-rule">{prefs.blocked.map(id => <li key={id} className="flex flex-wrap items-center justify-between gap-2"><span className={muted}>{contacts.find(c => c.id === id)?.name ?? 'BookMate reader'}</span><Action variant="quiet" onClick={() => setFeedback(send({ action: 'reader.block', target: id }) ?? 'Reader unblocked.')}>Unblock</Action></li>)}</ul> : <p className={muted}>No blocked readers.</p>}
       {available.length > 0 && <form className="flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); if (available.some(c => c.id === target)) { setFeedback(send({ action: 'reader.block', target }) ?? 'Reader blocked.'); setTarget('') } }}><label className={`${label} min-w-0 flex-1`}>Reader to block<select className={`${fieldClass} mt-1`} value={target} onChange={e => setTarget(e.target.value)} required><option value="">Choose a reader</option>{available.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label><Action type="submit" variant="secondary" disabled={!target}>Block reader</Action></form>}
     </Panel>
     <p className={feedback ? muted : 'sr-only'} role="status">{feedback}</p>
   </div>
 }
 
-export default function TrustWorkspace({ name, email, rentals, community, viewer, verification, verify, reportCounts, safety }: {
-  name: string; email: string; rentals: Rental[]; community: Community; viewer: string; verification?: VerificationRequest; verify: () => void
+export default function TrustWorkspace({ name, email, rentals, community, viewer, verification, verificationIssue, verify, reportCounts, safety }: {
+  name: string; email: string; rentals: Rental[]; community: Community; viewer: string; verification?: VerificationRequest; verificationIssue?: string; verify: () => void
   reportCounts: { cases: number; readers: number; posts: number }; safety: ReactNode
 }) {
   const data = trustSummary(rentals, email)
@@ -134,11 +135,12 @@ export default function TrustWorkspace({ name, email, rentals, community, viewer
         <details><summary className="flex min-h-11 cursor-pointer items-center text-sm font-semibold text-forest">How this score is calculated</summary><p className={muted}>A score appears after {scorePolicy.minimumCompleted} completed rentals and at least one measured signal. On-time borrower returns count for 60%; published ratings received count for 40%. If one signal is missing, the other is used on its own. Verification, popularity and unresolved reports aren’t scored.</p></details>
       </Panel>
       <Panel heading="Account verification" icon={<BadgeCheck size={20}/>}>
-        <div role="status"><Badge>{verification?.status === 'Approved' ? 'Verified · mock only' : verification?.status === 'Pending' ? 'Awaiting mock review' : verification?.status === 'Declined' ? 'Mock check declined' : 'Not verified'}</Badge>
-          {verification?.reviewedAt && <p className={`mt-2 ${muted}`}>Demo decision recorded {stamp(verification.reviewedAt)}.</p>}
+        <div role="status"><Badge>{verification?.status === 'Approved' ? 'Account review approved' : verification?.status === 'Pending' ? 'Awaiting review' : verification?.status === 'Declined' ? 'Review declined' : 'Not verified'}</Badge>
+          {verification?.reviewedAt && <p className={`mt-2 ${muted}`}>Decision recorded {stamp(verification.reviewedAt)}.</p>}
         </div>
-        <p className={muted}>Requests go to BookLoop’s session-only admin sandbox. The check does not verify your identity or email, and does not request IDs, selfies, passwords, or codes.</p>
-        {(!verification || verification.status === 'Declined') && <Action onClick={verify}><ShieldCheck size={17}/> Request mock verification</Action>}
+        <p className={muted}>A BookMate administrator reviews this request. No identity documents, passwords or codes are collected.</p>
+        {verificationIssue && <p role="alert" className={muted}>{verificationIssue}</p>}
+        {(!verification || verification.status === 'Declined') && <Action onClick={verify}><ShieldCheck size={17}/> Request account review</Action>}
       </Panel>
     </div>
     <dl className="grid grid-cols-2 gap-2 xl:grid-cols-4">

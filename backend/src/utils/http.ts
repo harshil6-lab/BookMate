@@ -15,6 +15,15 @@ export class HttpError extends Error {
   }
 }
 
+export function readJsonBody(event: APIGatewayProxyEventV2, maxBytes = 24_000): unknown {
+  if (!event.body || event.isBase64Encoded) throw new HttpError(400, 'INVALID_REQUEST', 'Send a JSON object.')
+  if (Buffer.byteLength(event.body) > maxBytes) throw new HttpError(413, 'BODY_LIMIT', 'The request exceeds the size limit.')
+  const contentType = event.headers?.['content-type']?.split(';', 1)[0].trim().toLowerCase()
+  if (contentType && contentType !== 'application/json') throw new HttpError(415, 'UNSUPPORTED_MEDIA_TYPE', 'Send application/json.')
+  try { return JSON.parse(event.body) as unknown }
+  catch { throw new HttpError(400, 'INVALID_REQUEST', 'Send valid JSON.') }
+}
+
 export function validateRoute(event: APIGatewayProxyEventV2, method: string, path: string) {
   if (event?.version !== '2.0' || !event.requestContext?.http || !event.headers) {
     throw new HttpError(400, 'INVALID_REQUEST', 'Invalid HTTP API request.')
@@ -25,7 +34,7 @@ export function validateRoute(event: APIGatewayProxyEventV2, method: string, pat
 }
 
 export function json(statusCode: number, body: object, headers: Record<string, string>): JsonResponse {
-  return { statusCode, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers }, body: JSON.stringify(body) }
+  return { statusCode, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY', ...headers }, body: JSON.stringify(body) }
 }
 
 export function errorResponse(error: unknown, requestId: string | undefined, headers: Record<string, string>) {

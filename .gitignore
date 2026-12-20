@@ -2,6 +2,8 @@ node_modules/
 dist/
 build/
 .cache/
+__pycache__/
+*.py[cod]
 .env*
 !.env.example
 .aws-sam/
@@ -14,6 +16,19 @@ logs/
 *.log
 .claude-replay.*
 .tmp-*
+dynamodb-local-metadata.json
+DynamoDBLocal.jar
+DynamoDBLocal_lib/
+dynamodb-local-data/
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.sqlite3-*
+/.aws/
 /.figma/design-context/
 
 # Platform-managed agentplat state, not project source. In the

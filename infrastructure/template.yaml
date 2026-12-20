@@ -20,6 +20,62 @@ Parameters:
     Default: 7
     AllowedValues: [1, 3, 5, 7, 14, 30]
 
+  AiTextModel:
+    Type: String
+    Default: apac.amazon.nova-micro-v1:0
+    AllowedPattern: '[a-z0-9][a-z0-9._:-]{5,125}'
+  AiVisionModel:
+    Type: String
+    Default: apac.amazon.nova-lite-v1:0
+    AllowedPattern: '[a-z0-9][a-z0-9._:-]{5,125}'
+  AiTextFoundationArns:
+    Type: CommaDelimitedList
+    Description: Foundation-model ARNs from GetInferenceProfile, including the source Region.
+    Default: 'arn:aws:bedrock:ap-northeast-1::foundation-model/amazon.nova-micro-v1:0,arn:aws:bedrock:ap-northeast-2::foundation-model/amazon.nova-micro-v1:0,arn:aws:bedrock:ap-northeast-3::foundation-model/amazon.nova-micro-v1:0,arn:aws:bedrock:ap-south-1::foundation-model/amazon.nova-micro-v1:0,arn:aws:bedrock:ap-southeast-1::foundation-model/amazon.nova-micro-v1:0,arn:aws:bedrock:ap-southeast-2::foundation-model/amazon.nova-micro-v1:0'
+    AllowedPattern: 'arn:[a-z0-9-]+:bedrock:[a-z0-9-]+::foundation-model/[a-z0-9._:-]+'
+  AiVisionFoundationArns:
+    Type: CommaDelimitedList
+    Description: Foundation-model ARNs from GetInferenceProfile, including the source Region.
+    Default: 'arn:aws:bedrock:ap-northeast-1::foundation-model/amazon.nova-lite-v1:0,arn:aws:bedrock:ap-northeast-2::foundation-model/amazon.nova-lite-v1:0,arn:aws:bedrock:ap-northeast-3::foundation-model/amazon.nova-lite-v1:0,arn:aws:bedrock:ap-south-1::foundation-model/amazon.nova-lite-v1:0,arn:aws:bedrock:ap-southeast-1::foundation-model/amazon.nova-lite-v1:0,arn:aws:bedrock:ap-southeast-2::foundation-model/amazon.nova-lite-v1:0'
+    AllowedPattern: 'arn:[a-z0-9-]+:bedrock:[a-z0-9-]+::foundation-model/[a-z0-9._:-]+'
+  AiTextDailyQuota:
+    Type: Number
+    Default: 12
+    MinValue: 1
+    MaxValue: 100
+  AiVisionDailyQuota:
+    Type: Number
+    Default: 4
+    MinValue: 1
+    MaxValue: 20
+  AiMaxOutputTokens:
+    Type: Number
+    Default: 700
+    MinValue: 128
+    MaxValue: 1500
+  AiMaxInputBytes:
+    Type: Number
+    Default: 10000
+    MinValue: 3000
+    MaxValue: 16000
+
+
+  EnableAdditionalPointInTimeRecovery:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+    Description: Enable point-in-time recovery for the Admin table.
+
+  OperationsAlarmTopicArn:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^arn:[a-z0-9-]+:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]+$'
+    Description: Optional existing SNS topic ARN for operations alarms.
+
+Conditions:
+  BackupAdditionalTables: !Equals [!Ref EnableAdditionalPointInTimeRecovery, 'true']
+  HasOperationsAlarmTopic: !Not [!Equals [!Ref OperationsAlarmTopicArn, '']]
+
 Resources:
   UsersTable:
     Type: AWS::DynamoDB::Table
@@ -30,6 +86,7 @@ Resources:
         why: Stores persistent BookMate users with on-demand billing.
         must: Retain data and use key-based access patterns.
     Properties:
+      StreamSpecification: { StreamViewType: NEW_IMAGE }
       BillingMode: PAY_PER_REQUEST
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
@@ -103,6 +160,7 @@ Resources:
         why: Stores persistent BookMate listings with on-demand billing.
         must: Retain data and use key-based access patterns.
     Properties:
+      StreamSpecification: { StreamViewType: NEW_IMAGE }
       BillingMode: PAY_PER_REQUEST
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
@@ -256,6 +314,8 @@ Resources:
         why: Stores verified BookMate reader identities and administrative group membership.
         must: Retain identities and keep role assignment outside public signup.
     Properties:
+      LambdaConfig:
+        PreSignUp: !GetAtt RegistrationFunction.Arn
       UserPoolName: !Sub '${AWS::StackName}-readers'
       DeletionProtection: ACTIVE
       UsernameAttributes: [email]
@@ -360,10 +420,18 @@ Resources:
     Properties:
       Name: !Sub 'bookmate-${StageName}'
       StageName: !Ref StageName
+      DefinitionBody:
+        openapi: '3.0.1'
+        info:
+          title: !Ref AWS::StackName
+          version: '1.0'
+          description: !Join ['', ['Allowed frontend origins: ', !Join [', ', !Ref AllowedOrigins]]]
+        paths: {}
       CorsConfiguration:
         AllowOrigins: !Ref AllowedOrigins
         AllowMethods: [GET, POST, PATCH, DELETE, OPTIONS]
         AllowHeaders: [Content-Type, Authorization, Idempotency-Key]
+        ExposeHeaders: [X-Next-Cursor]
         MaxAge: 600
       Auth:
         Authorizers:
@@ -375,6 +443,11 @@ Resources:
       DefaultRouteSettings:
         ThrottlingBurstLimit: 20
         ThrottlingRateLimit: 10
+      RouteSettings:
+        'POST /ai/concierge': { ThrottlingBurstLimit: 3, ThrottlingRateLimit: 2 }
+        'POST /ai/listing-analysis': { ThrottlingBurstLimit: 3, ThrottlingRateLimit: 2 }
+        'POST /ai/condition-analysis': { ThrottlingBurstLimit: 3, ThrottlingRateLimit: 2 }
+        'GET /admin/exports/{kind}': { ThrottlingBurstLimit: 2, ThrottlingRateLimit: 1 }
       AccessLogSettings:
         DestinationArn: !GetAtt ApiAccessLogs.Arn
         Format: '{"requestId":"$context.requestId","route":"$context.routeKey","status":"$context.status","responseLength":"$context.responseLength"}'
@@ -481,6 +554,14 @@ Resources:
               - Effect: Allow
                 Action: [logs:CreateLogStream, logs:PutLogEvents]
                 Resource: !GetAtt MeLogs.Arn
+              - Effect: Allow
+                Action: dynamodb:GetItem
+                Resource: !GetAtt AdminTable.Arn
+                Condition:
+                  ForAllValues:StringLike:
+                    dynamodb:LeadingKeys: 'POLICY#*'
+                  'Null':
+                    dynamodb:LeadingKeys: 'false'
         - PolicyName: marketplace-storage
           PolicyDocument:
             Version: '2012-10-17'
@@ -548,6 +629,7 @@ Resources:
         SystemLogLevel: WARN
       Environment:
         Variables:
+          ADMIN_TABLE: !Ref AdminTable
           ALLOWED_ORIGINS: !Join [',', !Ref AllowedOrigins]
           COGNITO_ISSUER: !Sub 'https://cognito-idp.${AWS::Region}.${AWS::URLSuffix}/${ReaderUserPool}'
           COGNITO_CLIENT_ID: !Ref ReaderSpaClient
@@ -724,6 +806,8 @@ Resources:
         SSEEnabled: true
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
+      StreamSpecification:
+        StreamViewType: NEW_IMAGE
       Tags:
         - { Key: Project, Value: BookMate }
         - { Key: Stage, Value: !Ref StageName }
@@ -751,6 +835,14 @@ Resources:
               - Effect: Allow
                 Action: [logs:CreateLogStream, logs:PutLogEvents]
                 Resource: !GetAtt RentalLogs.Arn
+              - Effect: Allow
+                Action: dynamodb:GetItem
+                Resource: !GetAtt AdminTable.Arn
+                Condition:
+                  ForAllValues:StringLike:
+                    dynamodb:LeadingKeys: 'POLICY#*'
+                  'Null':
+                    dynamodb:LeadingKeys: 'false'
               - Effect: Allow
                 Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:PutItem, dynamodb:ConditionCheckItem]
                 Resource: !GetAtt RentalEngineTable.Arn
@@ -790,6 +882,7 @@ Resources:
         SystemLogLevel: WARN
       Environment:
         Variables:
+          ADMIN_TABLE: !Ref AdminTable
           ALLOWED_ORIGINS: !Join [',', !Ref AllowedOrigins]
           COGNITO_ISSUER: !Sub 'https://cognito-idp.${AWS::Region}.${AWS::URLSuffix}/${ReaderUserPool}'
           COGNITO_CLIENT_ID: !Ref ReaderSpaClient
@@ -889,7 +982,1632 @@ Resources:
               Authorizer: CognitoJwt
               AuthorizationScopes: [aws.cognito.signin.user.admin]
 
+  RealtimeTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: A generated table name avoids collisions with tables retained by earlier deployments.
+        must: Resolve the physical name and ARN through CloudFormation references. Retain the table after successful creation and retain any replaced physical table.
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: pk, AttributeType: S }
+        - { AttributeName: sk, AttributeType: S }
+      KeySchema:
+        - { AttributeName: pk, KeyType: HASH }
+        - { AttributeName: sk, KeyType: RANGE }
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+      SSESpecification:
+        SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      Tags:
+        - { Key: Project, Value: BookMate }
+        - { Key: Stage, Value: !Ref StageName }
+
+  RealtimeSocketApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Sub '${AWS::StackName}-realtime'
+      ProtocolType: WEBSOCKET
+      RouteSelectionExpression: '$request.body.action'
+
+  RealtimeSocketLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/apigateway/${AWS::StackName}-realtime'
+      RetentionInDays: !Ref LogRetentionDays
+
+  RealtimeSocketStage:
+    Type: AWS::ApiGatewayV2::Stage
+    DependsOn: [RealtimeRouteConnect, RealtimeRouteDisconnect, RealtimeRouteDefault, RealtimeRouteSend, RealtimeRouteTyping, RealtimeRoutePresence, RealtimeRouteDelivered]
+    Properties:
+      ApiId: !Ref RealtimeSocketApi
+      StageName: !Ref StageName
+      AutoDeploy: true
+      AccessLogSettings:
+        DestinationArn: !GetAtt RealtimeSocketLogs.Arn
+        Format: '{"requestId":"$context.requestId","route":"$context.routeKey","event":"$context.eventType","status":"$context.status"}'
+      DefaultRouteSettings:
+        DataTraceEnabled: false
+        LoggingLevel: ERROR
+        ThrottlingBurstLimit: 35
+        ThrottlingRateLimit: 18
+
+  RealtimeSocketAuthorizer:
+    Type: AWS::ApiGatewayV2::Authorizer
+    Properties:
+      ApiId: !Ref RealtimeSocketApi
+      Name: SingleUseTicket
+      AuthorizerType: REQUEST
+      IdentitySource: ['route.request.querystring.ticket']
+      AuthorizerUri: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${RealtimeAuthFunction.Arn}/invocations'
+
+  RealtimeSocketIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref RealtimeSocketApi
+      IntegrationType: AWS_PROXY
+      IntegrationMethod: POST
+      IntegrationUri: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${RealtimeSocketFunction.Arn}/invocations'
+      TimeoutInMillis: 20000
+
+  RealtimeRouteConnect:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref RealtimeSocketApi
+      RouteKey: '$connect'
+      AuthorizationType: CUSTOM
+      AuthorizerId: !Ref RealtimeSocketAuthorizer
+      Target: !Join ['/', [integrations, !Ref RealtimeSocketIntegration]]
+
+  RealtimeRouteDisconnect:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref RealtimeSocketApi
+      RouteKey: '$disconnect'
+      AuthorizationType: NONE
+      Target: !Join ['/', [integrations, !Ref RealtimeSocketIntegration]]
+
+  RealtimeRouteDefault:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref RealtimeSocketApi
+      RouteKey: '$default'
+      AuthorizationType: NONE
+      Target: !Join ['/', [integrations, !Ref RealtimeSocketIntegration]]
+
+  RealtimeRouteSend:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref RealtimeSocketApi
+      RouteKey: 'send'
+      AuthorizationType: NONE
+      Target: !Join ['/', [integrations, !Ref RealtimeSocketIntegration]]
+
+  RealtimeRouteTyping:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref RealtimeSocketApi
+      RouteKey: 'typing'
+      AuthorizationType: NONE
+      Target: !Join ['/', [integrations, !Ref RealtimeSocketIntegration]]
+
+  RealtimeRoutePresence:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref RealtimeSocketApi
+      RouteKey: 'presence'
+      AuthorizationType: NONE
+      Target: !Join ['/', [integrations, !Ref RealtimeSocketIntegration]]
+
+  RealtimeRouteDelivered:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref RealtimeSocketApi
+      RouteKey: 'delivered'
+      AuthorizationType: NONE
+      Target: !Join ['/', [integrations, !Ref RealtimeSocketIntegration]]
+
+  RealtimeAuthorizerInvoke:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref RealtimeAuthFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${RealtimeSocketApi}/authorizers/${RealtimeSocketAuthorizer}'
+
+  RealtimeSocketInvoke:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref RealtimeSocketFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${RealtimeSocketApi}/${StageName}/*'
+
+  RealtimeOutboxFailures:
+    Type: AWS::SQS::Queue
+    Properties:
+      SqsManagedSseEnabled: true
+      MessageRetentionPeriod: 1209600
+
+  RealtimeFunctionLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-realtime'
+      RetentionInDays: !Ref LogRetentionDays
+  RealtimeAuthFunctionLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-realtime-auth'
+      RetentionInDays: !Ref LogRetentionDays
+  RealtimeSocketFunctionLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-realtime-socket'
+      RetentionInDays: !Ref LogRetentionDays
+  RealtimeOutboxFunctionLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-realtime-outbox'
+      RetentionInDays: !Ref LogRetentionDays
+  RealtimeFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: realtime-service
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt RealtimeFunctionLogs.Arn
+              - Effect: Allow
+                Action: dynamodb:GetItem
+                Resource: !GetAtt AdminTable.Arn
+                Condition:
+                  ForAllValues:StringLike:
+                    dynamodb:LeadingKeys: 'POLICY#*'
+                  'Null':
+                    dynamodb:LeadingKeys: 'false'
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:ConditionCheckItem]
+                Resource: !GetAtt CommunityTable.Arn
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:DeleteItem, dynamodb:Query, dynamodb:ConditionCheckItem]
+                Resource: !GetAtt RealtimeTable.Arn
+              - Effect: Allow
+                Action: dynamodb:GetItem
+                Resource: [!GetAtt UsersTable.Arn, !GetAtt ListingsTable.Arn, !GetAtt RentalEngineTable.Arn]
+              - Effect: Allow
+                Action: execute-api:ManageConnections
+                Resource: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${RealtimeSocketApi}/${StageName}/POST/@connections/*'
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject]
+                Resource: [!Sub '${BookImages.Arn}/uploads/chat/*', !Sub '${BookImages.Arn}/images/chat/*']
+  RealtimeSocketFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: realtime-service
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt RealtimeSocketFunctionLogs.Arn
+              - Effect: Allow
+                Action: dynamodb:GetItem
+                Resource: !GetAtt AdminTable.Arn
+                Condition:
+                  ForAllValues:StringLike:
+                    dynamodb:LeadingKeys: 'POLICY#*'
+                  'Null':
+                    dynamodb:LeadingKeys: 'false'
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:ConditionCheckItem]
+                Resource: !GetAtt CommunityTable.Arn
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:DeleteItem, dynamodb:Query, dynamodb:ConditionCheckItem]
+                Resource: !GetAtt RealtimeTable.Arn
+              - Effect: Allow
+                Action: dynamodb:GetItem
+                Resource: [!GetAtt UsersTable.Arn, !GetAtt ListingsTable.Arn, !GetAtt RentalEngineTable.Arn]
+              - Effect: Allow
+                Action: execute-api:ManageConnections
+                Resource: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${RealtimeSocketApi}/${StageName}/POST/@connections/*'
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject]
+                Resource: [!Sub '${BookImages.Arn}/uploads/chat/*', !Sub '${BookImages.Arn}/images/chat/*']
+              - Effect: Allow
+                Action: execute-api:ManageConnections
+                Resource: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${RealtimeSocketApi}/${StageName}/DELETE/@connections/*'
+  RealtimeAuthFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: realtime-service
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt RealtimeAuthFunctionLogs.Arn
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:DeleteItem]
+                Resource: !GetAtt RealtimeTable.Arn
+  RealtimeOutboxFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: realtime-service
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt RealtimeOutboxFunctionLogs.Arn
+              - Effect: Allow
+                Action: dynamodb:PutItem
+                Resource: !GetAtt AdminTable.Arn
+                Condition:
+                  ForAllValues:StringLike:
+                    dynamodb:LeadingKeys: 'DELIVERY#*'
+                  'Null':
+                    dynamodb:LeadingKeys: 'false'
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:DeleteItem, dynamodb:Query]
+                Resource: !GetAtt RealtimeTable.Arn
+              - Effect: Allow
+                Action: dynamodb:GetItem
+                Resource: !GetAtt CommunityTable.Arn
+              - Effect: Allow
+                Action: [dynamodb:DescribeStream, dynamodb:GetRecords, dynamodb:GetShardIterator]
+                Resource: [!GetAtt RentalEngineTable.StreamArn, !GetAtt CommunityTable.StreamArn]
+              - Effect: Allow
+                Action: dynamodb:ListStreams
+                Resource: [!Sub '${RentalEngineTable.Arn}/stream/*', !Sub '${CommunityTable.Arn}/stream/*']
+              - Effect: Allow
+                Action: sqs:SendMessage
+                Resource: !GetAtt RealtimeOutboxFailures.Arn
+              - Effect: Allow
+                Action: execute-api:ManageConnections
+                Resource: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${RealtimeSocketApi}/${StageName}/POST/@connections/*'
+  RealtimeFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        EntryPoints: [src/handlers/realtime.ts]
+        Format: cjs
+        OutExtension: ['.js=.cjs']
+        Target: es2022
+        Minify: true
+        UseNpmCi: true
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-realtime'
+      CodeUri: ../backend/
+      Handler: realtime.http
+      Runtime: nodejs22.x
+      Timeout: 20
+      MemorySize: 512
+
+      Role: !GetAtt RealtimeFunctionRole.Arn
+      LoggingConfig:
+        LogFormat: JSON
+        SystemLogLevel: WARN
+      Environment:
+        Variables:
+          ADMIN_TABLE: !Ref AdminTable
+          COMMUNITY_TABLE: !Ref CommunityTable
+
+          REALTIME_TABLE: !Ref RealtimeTable
+          ALLOWED_ORIGINS: !Join [',', !Ref AllowedOrigins]
+          REALTIME_MANAGEMENT_URL: !Sub 'https://${RealtimeSocketApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${StageName}'
+          COGNITO_ISSUER: !Sub 'https://cognito-idp.${AWS::Region}.${AWS::URLSuffix}/${ReaderUserPool}'
+          COGNITO_CLIENT_ID: !Ref ReaderSpaClient
+          LISTINGS_TABLE: !Ref ListingsTable
+          USERS_TABLE: !Ref UsersTable
+          RENTAL_ENGINE_TABLE: !Ref RentalEngineTable
+          BOOK_IMAGES_BUCKET: !Ref BookImages
+      Events:
+        ReadConversations:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/conversations'
+            Method: GET
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        CreateConversation:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/conversations'
+            Method: POST
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        MessageHistory:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/conversations/{id}/messages'
+            Method: GET
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        SendMessage:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/conversations/{id}/messages'
+            Method: POST
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        ReadConversation:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/conversations/{id}/read'
+            Method: POST
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        ConversationMembership:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/conversations/{id}/members'
+            Method: POST
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        MessageUpload:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/conversations/{id}/uploads'
+            Method: POST
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        ReportParticipant:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/conversations/{id}/report'
+            Method: POST
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        RealtimeTicket:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/realtime/ticket'
+            Method: POST
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        RealtimePreferences:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/realtime/preferences'
+            Method: PATCH
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        RealtimeReports:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /realtime-admin/reports
+            Method: GET
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        ReviewRealtimeReport:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /realtime-admin/reports/{id}/review
+            Method: POST
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        ReadNotifications:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/notifications'
+            Method: GET
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        UpdateNotification:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/notifications/{id}'
+            Method: PATCH
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        ReadAllNotifications:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/notifications/read-all'
+            Method: POST
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+  RealtimeSocketFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        EntryPoints: [src/handlers/realtime.ts]
+        Format: cjs
+        OutExtension: ['.js=.cjs']
+        Target: es2022
+        Minify: true
+        UseNpmCi: true
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-realtime-socket'
+      CodeUri: ../backend/
+      Handler: realtime.socket
+      Runtime: nodejs22.x
+      Timeout: 20
+      MemorySize: 512
+
+      Role: !GetAtt RealtimeSocketFunctionRole.Arn
+      LoggingConfig:
+        LogFormat: JSON
+        SystemLogLevel: WARN
+      Environment:
+        Variables:
+          ADMIN_TABLE: !Ref AdminTable
+          COMMUNITY_TABLE: !Ref CommunityTable
+
+          REALTIME_TABLE: !Ref RealtimeTable
+          ALLOWED_ORIGINS: !Join [',', !Ref AllowedOrigins]
+          REALTIME_MANAGEMENT_URL: !Sub 'https://${RealtimeSocketApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${StageName}'
+          COGNITO_ISSUER: !Sub 'https://cognito-idp.${AWS::Region}.${AWS::URLSuffix}/${ReaderUserPool}'
+          COGNITO_CLIENT_ID: !Ref ReaderSpaClient
+          LISTINGS_TABLE: !Ref ListingsTable
+          USERS_TABLE: !Ref UsersTable
+          RENTAL_ENGINE_TABLE: !Ref RentalEngineTable
+          BOOK_IMAGES_BUCKET: !Ref BookImages
+  RealtimeAuthFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        EntryPoints: [src/handlers/realtimeAuth.ts]
+        Format: cjs
+        OutExtension: ['.js=.cjs']
+        Target: es2022
+        Minify: true
+        UseNpmCi: true
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-realtime-auth'
+      CodeUri: ../backend/
+      Handler: realtimeAuth.handler
+      Runtime: nodejs22.x
+      Timeout: 20
+      MemorySize: 512
+      Role: !GetAtt RealtimeAuthFunctionRole.Arn
+      LoggingConfig:
+        LogFormat: JSON
+        SystemLogLevel: WARN
+      Environment:
+        Variables:
+          REALTIME_TABLE: !Ref RealtimeTable
+          ALLOWED_ORIGINS: !Join [',', !Ref AllowedOrigins]
+  RealtimeOutboxFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        EntryPoints: [src/handlers/realtime.ts]
+        Format: cjs
+        OutExtension: ['.js=.cjs']
+        Target: es2022
+        Minify: true
+        UseNpmCi: true
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-realtime-outbox'
+      CodeUri: ../backend/
+      Handler: realtime.outbox
+      Runtime: nodejs22.x
+      Timeout: 20
+      MemorySize: 512
+
+      Role: !GetAtt RealtimeOutboxFunctionRole.Arn
+      LoggingConfig:
+        LogFormat: JSON
+        SystemLogLevel: WARN
+      Environment:
+        Variables:
+          ADMIN_TABLE: !Ref AdminTable
+          COMMUNITY_TABLE: !Ref CommunityTable
+
+          REALTIME_TABLE: !Ref RealtimeTable
+          ALLOWED_ORIGINS: !Join [',', !Ref AllowedOrigins]
+          REALTIME_MANAGEMENT_URL: !Sub 'https://${RealtimeSocketApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${StageName}'
+          COGNITO_ISSUER: !Sub 'https://cognito-idp.${AWS::Region}.${AWS::URLSuffix}/${ReaderUserPool}'
+          COGNITO_CLIENT_ID: !Ref ReaderSpaClient
+          LISTINGS_TABLE: !Ref ListingsTable
+          USERS_TABLE: !Ref UsersTable
+          RENTAL_ENGINE_TABLE: !Ref RentalEngineTable
+          BOOK_IMAGES_BUCKET: !Ref BookImages
+      Events:
+        RentalOutbox:
+          Type: DynamoDB
+          Properties:
+            Stream: !GetAtt RentalEngineTable.StreamArn
+            StartingPosition: TRIM_HORIZON
+            BatchSize: 10
+            MaximumRetryAttempts: 10
+            FunctionResponseTypes: [ReportBatchItemFailures]
+            DestinationConfig:
+              OnFailure:
+                Type: SQS
+                Destination: !GetAtt RealtimeOutboxFailures.Arn
+            FilterCriteria:
+              Filters:
+                - Pattern: '{"eventName":["INSERT"],"dynamodb":{"Keys":{"sk":{"S":[{"prefix":"OUTBOX#"}]}}}}'
+        CommunityOutbox:
+          Type: DynamoDB
+          Properties:
+            Stream: !GetAtt CommunityTable.StreamArn
+            StartingPosition: TRIM_HORIZON
+            BatchSize: 10
+            MaximumRetryAttempts: 10
+            FunctionResponseTypes: [ReportBatchItemFailures]
+            DestinationConfig:
+              OnFailure:
+                Type: SQS
+                Destination: !GetAtt RealtimeOutboxFailures.Arn
+            FilterCriteria:
+              Filters:
+                - Pattern: '{"eventName":["INSERT"],"dynamodb":{"Keys":{"sk":{"S":[{"prefix":"OUTBOX#"}]}}}}'
+
+
+  AiTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Stores per-reader AI preferences, bounded history, cache and quota accounting.
+        must: Use verified subject keys and generated physical names.
+    Properties:
+      StreamSpecification: { StreamViewType: NEW_IMAGE }
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: pk, AttributeType: S }
+        - { AttributeName: sk, AttributeType: S }
+      KeySchema:
+        - { AttributeName: pk, KeyType: HASH }
+        - { AttributeName: sk, KeyType: RANGE }
+      SSESpecification:
+        SSEEnabled: true
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+      Tags:
+        - { Key: Project, Value: BookMate }
+        - { Key: Stage, Value: !Ref StageName }
+
+  AiLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-ai'
+      RetentionInDays: !Ref LogRetentionDays
+
+  AiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: bookmate-ai
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt AiLogs.Arn
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem]
+                Resource: !GetAtt AiTable.Arn
+              - Effect: Allow
+                Action: dynamodb:GetItem
+                Resource: [!GetAtt UsersTable.Arn, !GetAtt RentalEngineTable.Arn]
+              - Effect: Allow
+                Action: dynamodb:BatchGetItem
+                Resource: !GetAtt ListingsTable.Arn
+              - Effect: Allow
+                Action: dynamodb:Query
+                Resource:
+                  - !GetAtt WishlistsTable.Arn
+                  - !GetAtt RentalEngineTable.Arn
+                  - !Sub '${ListingsTable.Arn}/index/ByAvailability'
+                  - !Sub '${ListingsTable.Arn}/index/ByCategory'
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource:
+                  - !Sub '${BookImages.Arn}/uploads/*/front/*'
+                  - !Sub '${BookImages.Arn}/uploads/*/spine/*'
+                  - !Sub '${BookImages.Arn}/uploads/*/back/*'
+                  - !Sub '${BookImages.Arn}/images/rentals/*/before/*'
+                  - !Sub '${BookImages.Arn}/images/rentals/*/after/*'
+              - Effect: Allow
+                Action: bedrock:InvokeModel
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${AiTextModel}'
+                  - !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${AiVisionModel}'
+              - Effect: Allow
+                Action: bedrock:InvokeModel
+                Resource: !Ref AiTextFoundationArns
+                Condition:
+                  StringEquals:
+                    bedrock:InferenceProfileArn: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${AiTextModel}'
+              - Effect: Allow
+                Action: bedrock:InvokeModel
+                Resource: !Ref AiVisionFoundationArns
+                Condition:
+                  StringEquals:
+                    bedrock:InferenceProfileArn: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${AiVisionModel}'
+
+  AiFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Bounded AI requests over the existing Cognito-protected HTTP API.
+        must: Advisory responses only. Permit configured inference profiles without model fallback.
+      BuildMethod: esbuild
+      BuildProperties:
+        EntryPoints: [src/handlers/ai.ts]
+        Format: cjs
+        OutExtension: ['.js=.cjs']
+        Target: es2022
+        Minify: true
+        UseNpmCi: true
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-ai'
+      CodeUri: ../backend/
+      Handler: ai.handler
+      Runtime: nodejs22.x
+      MemorySize: 512
+      Timeout: 25
+      Role: !GetAtt AiRole.Arn
+      LoggingConfig:
+        LogFormat: JSON
+        SystemLogLevel: WARN
+      Tags:
+        Project: BookMate
+        Stage: !Ref StageName
+      Environment:
+        Variables:
+          ALLOWED_ORIGINS: !Join [',', !Ref AllowedOrigins]
+          COGNITO_ISSUER: !Sub 'https://cognito-idp.${AWS::Region}.${AWS::URLSuffix}/${ReaderUserPool}'
+          COGNITO_CLIENT_ID: !Ref ReaderSpaClient
+          AI_TABLE: !Ref AiTable
+          LISTINGS_TABLE: !Ref ListingsTable
+          USERS_TABLE: !Ref UsersTable
+          BOOKS_TABLE: !Ref BooksTable
+          WISHLISTS_TABLE: !Ref WishlistsTable
+          RENTAL_ENGINE_TABLE: !Ref RentalEngineTable
+          BOOK_IMAGES_BUCKET: !Ref BookImages
+          AI_TEXT_MODEL: !Ref AiTextModel
+          AI_VISION_MODEL: !Ref AiVisionModel
+          AI_TEXT_DAILY: !Ref AiTextDailyQuota
+          AI_VISION_DAILY: !Ref AiVisionDailyQuota
+          AI_MAX_INPUT_BYTES: !Ref AiMaxInputBytes
+          AI_MAX_OUTPUT_TOKENS: !Ref AiMaxOutputTokens
+      Events:
+        Concierge:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/ai/concierge'
+            Method: POST
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        History:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/ai/concierge/history'
+            Method: GET
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        DeleteHistory:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/ai/concierge/history'
+            Method: DELETE
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        Preferences:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/ai/preferences'
+            Method: GET
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        UpdatePreferences:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/ai/preferences'
+            Method: PATCH
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        DeletePreferences:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/ai/preferences'
+            Method: DELETE
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        Recommendations:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/ai/recommendations'
+            Method: POST
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        ListingAnalysis:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/ai/listing-analysis'
+            Method: POST
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        PriceAdvice:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/ai/price-advice'
+            Method: POST
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        ConditionAnalysis:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/ai/condition-analysis'
+            Method: POST
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        Moderation:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/ai/moderation'
+            Method: POST
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+
+  CommunityTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Stores community interactions and durable notification outbox records.
+        must: Generate the table name and keep community records separate from rental and finance.
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: pk, AttributeType: S }
+        - { AttributeName: sk, AttributeType: S }
+      KeySchema:
+        - { AttributeName: pk, KeyType: HASH }
+        - { AttributeName: sk, KeyType: RANGE }
+      SSESpecification:
+        SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      StreamSpecification:
+        StreamViewType: NEW_IMAGE
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+      Tags:
+        - { Key: Project, Value: BookMate }
+        - { Key: Stage, Value: !Ref StageName }
+
+  CommunityLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-community'
+      RetentionInDays: !Ref LogRetentionDays
+
+  CommunityRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: community
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt CommunityLogs.Arn
+              - Effect: Allow
+                Action: dynamodb:GetItem
+                Resource: !GetAtt AdminTable.Arn
+                Condition:
+                  ForAllValues:StringLike:
+                    dynamodb:LeadingKeys: 'POLICY#*'
+                  'Null':
+                    dynamodb:LeadingKeys: 'false'
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:PutItem, dynamodb:DeleteItem, dynamodb:ConditionCheckItem]
+                Resource: !GetAtt CommunityTable.Arn
+              - Effect: Allow
+                Action: dynamodb:GetItem
+                Resource: [!GetAtt UsersTable.Arn, !GetAtt BooksTable.Arn, !GetAtt ListingsTable.Arn, !GetAtt RealtimeTable.Arn]
+              - Effect: Allow
+                Action: dynamodb:UpdateItem
+                Resource: !GetAtt AiTable.Arn
+                Condition:
+                  ForAllValues:StringLike:
+                    dynamodb:LeadingKeys: 'USER#*'
+                  'Null':
+                    dynamodb:LeadingKeys: 'false'
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject]
+                Resource:
+                  - !Sub '${BookImages.Arn}/uploads/community/*'
+                  - !Sub '${BookImages.Arn}/images/community/*'
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub '${BookImages.Arn}/images/*/avatar/*'
+              - Effect: Allow
+                Action: bedrock:InvokeModel
+                Resource: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${AiTextModel}'
+              - Effect: Allow
+                Action: bedrock:InvokeModel
+                Resource: !Ref AiTextFoundationArns
+                Condition:
+                  StringEquals:
+                    bedrock:InferenceProfileArn: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${AiTextModel}'
+
+  CommunityFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        EntryPoints: [src/handlers/community.ts]
+        Format: cjs
+        OutExtension: ['.js=.cjs']
+        Target: es2022
+        Minify: true
+        UseNpmCi: true
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-community'
+      CodeUri: ../backend/
+      Handler: community.handler
+      Runtime: nodejs22.x
+      MemorySize: 512
+      Timeout: 25
+      Role: !GetAtt CommunityRole.Arn
+      LoggingConfig:
+        LogFormat: JSON
+        SystemLogLevel: WARN
+      Tags:
+        Project: BookMate
+        Stage: !Ref StageName
+      Environment:
+        Variables:
+          ADMIN_TABLE: !Ref AdminTable
+          ALLOWED_ORIGINS: !Join [',', !Ref AllowedOrigins]
+          COGNITO_ISSUER: !Sub 'https://cognito-idp.${AWS::Region}.${AWS::URLSuffix}/${ReaderUserPool}'
+          COGNITO_CLIENT_ID: !Ref ReaderSpaClient
+          COMMUNITY_TABLE: !Ref CommunityTable
+          REALTIME_TABLE: !Ref RealtimeTable
+          USERS_TABLE: !Ref UsersTable
+          BOOKS_TABLE: !Ref BooksTable
+          LISTINGS_TABLE: !Ref ListingsTable
+          WISHLISTS_TABLE: !Ref WishlistsTable
+          RENTAL_ENGINE_TABLE: !Ref RentalEngineTable
+          BOOK_IMAGES_BUCKET: !Ref BookImages
+          AI_TABLE: !Ref AiTable
+          AI_TEXT_MODEL: !Ref AiTextModel
+          AI_TEXT_DAILY: !Ref AiTextDailyQuota
+      Events:
+        Overview:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/community'
+            Method: GET
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        Feed:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/community/feed'
+            Method: GET
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        Comments:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/community/posts/{id}/comments'
+            Method: GET
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        Moderation:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/community/moderation'
+            Method: GET
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        Upload:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/community/uploads'
+            Method: POST
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        Commands:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/community/commands'
+            Method: POST
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        EventReminderSweep:
+          Type: Schedule
+          Properties:
+            Schedule: rate(15 minutes)
+            Input: '{"source":"aws.events"}'
+
+  AdminTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: !If [BackupAdditionalTables, true, false]
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: pk, AttributeType: S }
+        - { AttributeName: sk, AttributeType: S }
+      KeySchema:
+        - { AttributeName: pk, KeyType: HASH }
+        - { AttributeName: sk, KeyType: RANGE }
+      SSESpecification: { SSEEnabled: true }
+      TimeToLiveSpecification: { AttributeName: ttl, Enabled: true }
+      Tags:
+        - { Key: Project, Value: BookMate }
+        - { Key: Stage, Value: !Ref StageName }
+
+  AdminFunctionLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-admin'
+      RetentionInDays: !Ref LogRetentionDays
+
+  RegistrationLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-registration'
+      RetentionInDays: !Ref LogRetentionDays
+
+  RegistrationRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{ Effect: Allow, Principal: { Service: lambda.amazonaws.com }, Action: 'sts:AssumeRole' }]
+      Policies:
+        - PolicyName: registration-policy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt RegistrationLogs.Arn
+              - Effect: Allow
+                Action: dynamodb:GetItem
+                Resource: !GetAtt AdminTable.Arn
+                Condition:
+                  ForAllValues:StringEquals:
+                    dynamodb:LeadingKeys: 'POLICY#SETTINGS'
+                  'Null':
+                    dynamodb:LeadingKeys: 'false'
+
+  RegistrationFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        EntryPoints: [src/handlers/registration.ts]
+        Target: es2022
+        Minify: true
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-registration'
+      CodeUri: ../backend/
+      Handler: registration.handler
+      Runtime: nodejs22.x
+      Timeout: 4
+      MemorySize: 256
+      Role: !GetAtt RegistrationRole.Arn
+      LoggingConfig:
+        LogFormat: JSON
+        SystemLogLevel: WARN
+      Environment:
+        Variables:
+          ADMIN_TABLE: !Ref AdminTable
+      Tags: { Project: BookMate, Stage: !Ref StageName }
+
+  RegistrationPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      Principal: cognito-idp.amazonaws.com
+      FunctionName: !Ref RegistrationFunction
+      SourceArn: !GetAtt ReaderUserPool.Arn
+      SourceAccount: !Ref 'AWS::AccountId'
+
+  AdminRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{ Effect: Allow, Principal: { Service: lambda.amazonaws.com }, Action: 'sts:AssumeRole' }]
+      Policies:
+        - PolicyName: administration
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt AdminFunctionLogs.Arn
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:ConditionCheckItem]
+                Resource: !GetAtt AdminTable.Arn
+              - Effect: Allow
+                Action: dynamodb:Scan
+                Resource: [!GetAtt UsersTable.Arn, !GetAtt ListingsTable.Arn, !GetAtt RentalEngineTable.Arn, !GetAtt CommunityTable.Arn, !GetAtt AiTable.Arn]
+              - Effect: Allow
+                Action: dynamodb:GetItem
+                Resource: [!GetAtt UsersTable.Arn, !GetAtt ListingsTable.Arn, !GetAtt BooksTable.Arn]
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:PutItem, dynamodb:ConditionCheckItem]
+                Resource: [!GetAtt RentalEngineTable.Arn, !GetAtt CommunityTable.Arn, !GetAtt RealtimeTable.Arn]
+              - Effect: Allow
+                Action: dynamodb:DeleteItem
+                Resource: !GetAtt RealtimeTable.Arn
+                Condition:
+                  ForAllValues:StringLike:
+                    dynamodb:LeadingKeys: ['CONNECTION#*', 'USER#*']
+                  'Null':
+                    dynamodb:LeadingKeys: 'false'
+              - Effect: Allow
+                Action: [dynamodb:UpdateItem, dynamodb:ConditionCheckItem]
+                Resource: !GetAtt ListingsTable.Arn
+              - Effect: Allow
+                Action: dynamodb:UpdateItem
+                Resource: !GetAtt AiTable.Arn
+                Condition:
+                  ForAllValues:StringLike:
+                    dynamodb:LeadingKeys: 'USER#*'
+                  'Null':
+                    dynamodb:LeadingKeys: 'false'
+              - Effect: Allow
+                Action: [dynamodb:DescribeStream, dynamodb:GetRecords, dynamodb:GetShardIterator]
+                Resource:
+                  - !GetAtt UsersTable.StreamArn
+                  - !GetAtt ListingsTable.StreamArn
+                  - !GetAtt RentalEngineTable.StreamArn
+                  - !GetAtt CommunityTable.StreamArn
+                  - !GetAtt AiTable.StreamArn
+              - Effect: Allow
+                Action: dynamodb:ListStreams
+                Resource:
+                  - !Sub '${UsersTable.Arn}/stream/*'
+                  - !Sub '${ListingsTable.Arn}/stream/*'
+                  - !Sub '${RentalEngineTable.Arn}/stream/*'
+                  - !Sub '${CommunityTable.Arn}/stream/*'
+                  - !Sub '${AiTable.Arn}/stream/*'
+              - Effect: Allow
+                Action: sqs:SendMessage
+                Resource: !GetAtt RealtimeOutboxFailures.Arn
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub '${BookImages.Arn}/images/rentals/*/dispute/*'
+              - Effect: Allow
+                Action: execute-api:ManageConnections
+                Resource: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${RealtimeSocketApi}/${StageName}/POST/@connections/*'
+              - Effect: Allow
+                Action: bedrock:InvokeModel
+                Resource: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${AiTextModel}'
+              - Effect: Allow
+                Action: bedrock:InvokeModel
+                Resource: !Ref AiTextFoundationArns
+                Condition:
+                  StringEquals:
+                    bedrock:InferenceProfileArn: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${AiTextModel}'
+
+  AdminFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        EntryPoints: [src/handlers/admin.ts]
+        Target: es2022
+        Minify: true
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-admin'
+      CodeUri: ../backend/
+      Handler: admin.handler
+      Runtime: nodejs22.x
+      Timeout: 45
+      MemorySize: 512
+      Role: !GetAtt AdminRole.Arn
+      LoggingConfig: { LogFormat: JSON, SystemLogLevel: WARN }
+      Tags: { Project: BookMate, Stage: !Ref StageName }
+      Environment:
+        Variables:
+          ADMIN_TABLE: !Ref AdminTable
+          ALLOWED_ORIGINS: !Join [',', !Ref AllowedOrigins]
+          COGNITO_ISSUER: !Sub 'https://cognito-idp.${AWS::Region}.${AWS::URLSuffix}/${ReaderUserPool}'
+          COGNITO_CLIENT_ID: !Ref ReaderSpaClient
+          RENTAL_ENGINE_TABLE: !Ref RentalEngineTable
+          USERS_TABLE: !Ref UsersTable
+          LISTINGS_TABLE: !Ref ListingsTable
+          BOOKS_TABLE: !Ref BooksTable
+          WISHLISTS_TABLE: !Ref WishlistsTable
+          COMMUNITY_TABLE: !Ref CommunityTable
+          REALTIME_TABLE: !Ref RealtimeTable
+          BOOK_IMAGES_BUCKET: !Ref BookImages
+          AI_TABLE: !Ref AiTable
+          AI_TEXT_MODEL: !Ref AiTextModel
+          AI_TEXT_DAILY: !Ref AiTextDailyQuota
+          REALTIME_MANAGEMENT_URL: !Sub 'https://${RealtimeSocketApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${StageName}'
+      Events:
+        Records:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/admin/records'
+            Method: GET
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        Analytics:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/admin/analytics'
+            Method: GET
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        Commands:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/admin/commands'
+            Method: POST
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        Export:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/admin/exports/{kind}'
+            Method: GET
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        Verification:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/me/verification'
+            Method: GET
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        SubmitVerification:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/me/verification'
+            Method: POST
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        ListingReport:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: '/listings/{id}/reports'
+            Method: POST
+            PayloadFormatVersion: '2.0'
+            Auth:
+              Authorizer: CognitoJwt
+              AuthorizationScopes: [aws.cognito.signin.user.admin]
+        UsersTableStream:
+          Type: DynamoDB
+          Properties:
+            Stream: !GetAtt UsersTable.StreamArn
+            StartingPosition: TRIM_HORIZON
+            BatchSize: 10
+            MaximumBatchingWindowInSeconds: 5
+            MaximumRetryAttempts: 5
+            MaximumRecordAgeInSeconds: 86400
+            FunctionResponseTypes: [ReportBatchItemFailures]
+            DestinationConfig:
+              OnFailure:
+                Type: SQS
+                Destination: !GetAtt RealtimeOutboxFailures.Arn
+            FilterCriteria:
+              Filters:
+                - Pattern: '{"eventName":["INSERT","MODIFY"]}'
+        ListingsTableStream:
+          Type: DynamoDB
+          Properties:
+            Stream: !GetAtt ListingsTable.StreamArn
+            StartingPosition: TRIM_HORIZON
+            BatchSize: 10
+            MaximumBatchingWindowInSeconds: 5
+            MaximumRetryAttempts: 5
+            MaximumRecordAgeInSeconds: 86400
+            FunctionResponseTypes: [ReportBatchItemFailures]
+            DestinationConfig:
+              OnFailure:
+                Type: SQS
+                Destination: !GetAtt RealtimeOutboxFailures.Arn
+            FilterCriteria:
+              Filters:
+                - Pattern: '{"eventName":["INSERT"]}'
+        RentalEngineTableStream:
+          Type: DynamoDB
+          Properties:
+            Stream: !GetAtt RentalEngineTable.StreamArn
+            StartingPosition: TRIM_HORIZON
+            BatchSize: 10
+            MaximumBatchingWindowInSeconds: 5
+            MaximumRetryAttempts: 5
+            MaximumRecordAgeInSeconds: 86400
+            FunctionResponseTypes: [ReportBatchItemFailures]
+            DestinationConfig:
+              OnFailure:
+                Type: SQS
+                Destination: !GetAtt RealtimeOutboxFailures.Arn
+            FilterCriteria:
+              Filters:
+                - Pattern: '{"eventName":["INSERT","MODIFY"],"dynamodb":{"Keys":{"sk":{"S":["STATE","ACCOUNT",{"prefix":"AUDIT#"}]}}}}'
+        CommunityTableStream:
+          Type: DynamoDB
+          Properties:
+            Stream: !GetAtt CommunityTable.StreamArn
+            StartingPosition: TRIM_HORIZON
+            BatchSize: 10
+            MaximumBatchingWindowInSeconds: 5
+            MaximumRetryAttempts: 5
+            MaximumRecordAgeInSeconds: 86400
+            FunctionResponseTypes: [ReportBatchItemFailures]
+            DestinationConfig:
+              OnFailure:
+                Type: SQS
+                Destination: !GetAtt RealtimeOutboxFailures.Arn
+            FilterCriteria:
+              Filters:
+                - Pattern: '{"eventName":["INSERT"],"dynamodb":{"Keys":{"sk":{"S":["META",{"prefix":"COMMENT#"},{"prefix":"LIKE#"},{"prefix":"FOLLOW#"}]}}}}'
+        AiTableStream:
+          Type: DynamoDB
+          Properties:
+            Stream: !GetAtt AiTable.StreamArn
+            StartingPosition: TRIM_HORIZON
+            BatchSize: 10
+            MaximumBatchingWindowInSeconds: 5
+            MaximumRetryAttempts: 5
+            MaximumRecordAgeInSeconds: 86400
+            FunctionResponseTypes: [ReportBatchItemFailures]
+            DestinationConfig:
+              OnFailure:
+                Type: SQS
+                Destination: !GetAtt RealtimeOutboxFailures.Arn
+            FilterCriteria:
+              Filters:
+                - Pattern: '{"eventName":["INSERT","MODIFY"],"dynamodb":{"Keys":{"sk":{"S":[{"prefix":"USAGE#"}]}}}}'
+        RunOperations:
+          Type: Schedule
+          Properties:
+            Schedule: rate(15 minutes)
+            Input: '{"source":"aws.events"}'
+
+  AdminErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-adminerrors'
+      Namespace: 'AWS/Lambda'
+      MetricName: 'Errors'
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref AdminFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasOperationsAlarmTopic, [!Ref OperationsAlarmTopicArn], !Ref 'AWS::NoValue']
+
+  AdminLatencyAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-adminlatency'
+      Namespace: 'AWS/Lambda'
+      MetricName: 'Duration'
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref AdminFunction
+      ExtendedStatistic: p95
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 18000
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasOperationsAlarmTopic, [!Ref OperationsAlarmTopicArn], !Ref 'AWS::NoValue']
+
+  HttpErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-httperrors'
+      Namespace: 'AWS/ApiGateway'
+      MetricName: '5xx'
+      Dimensions:
+        - Name: ApiId
+          Value: !Ref HttpApi
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasOperationsAlarmTopic, [!Ref OperationsAlarmTopicArn], !Ref 'AWS::NoValue']
+
+  SocketErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-socketerrors'
+      Namespace: 'AWS/ApiGateway'
+      MetricName: 'ExecutionError'
+      Dimensions:
+        - Name: ApiId
+          Value: !Ref RealtimeSocketApi
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasOperationsAlarmTopic, [!Ref OperationsAlarmTopicArn], !Ref 'AWS::NoValue']
+
+  AdminThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-adminthrottles'
+      Namespace: 'AWS/DynamoDB'
+      MetricName: 'WriteThrottleEvents'
+      Dimensions:
+        - Name: TableName
+          Value: !Ref AdminTable
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasOperationsAlarmTopic, [!Ref OperationsAlarmTopicArn], !Ref 'AWS::NoValue']
+
+  OutboxBacklogAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-outboxbacklog'
+      Namespace: 'AWS/SQS'
+      MetricName: 'ApproximateNumberOfMessagesVisible'
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt RealtimeOutboxFailures.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasOperationsAlarmTopic, [!Ref OperationsAlarmTopicArn], !Ref 'AWS::NoValue']
+
+  OutboxFailuresAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-outboxfailures'
+      Namespace: 'AWS/Lambda'
+      MetricName: 'Errors'
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref RealtimeOutboxFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasOperationsAlarmTopic, [!Ref OperationsAlarmTopicArn], !Ref 'AWS::NoValue']
+
+  BedrockErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-bedrockerrors'
+      Namespace: 'AWS/Bedrock'
+      MetricName: 'InvocationServerErrors'
+      Dimensions:
+        - Name: ModelId
+          Value: !Ref AiTextModel
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasOperationsAlarmTopic, [!Ref OperationsAlarmTopicArn], !Ref 'AWS::NoValue']
+
+  RealtimeDeliveryMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref RealtimeOutboxFunctionLogs
+      FilterPattern: '"realtime_delivery_failed"'
+      MetricTransformations:
+        - MetricNamespace: !Sub 'BookMate/${AWS::StackName}'
+          MetricName: SocketDeliveryFailures
+          MetricValue: '1'
+
+  OutboxPartialFailureMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref RealtimeOutboxFunctionLogs
+      FilterPattern: '"outbox_record_failed"'
+      MetricTransformations:
+        - MetricNamespace: !Sub 'BookMate/${AWS::StackName}'
+          MetricName: OutboxPartialFailures
+          MetricValue: '1'
+
 Outputs:
+  AdminTableName:
+    Description: Persistent administration, analytics and audit records.
+    Value: !Ref AdminTable
+  CommunityTableName:
+    Description: Persistent community records for this stack.
+    Value: !Ref CommunityTable
+  AiTableName:
+    Value: !Ref AiTable
+  WebSocketUrl:
+    Description: Realtime WebSocket endpoint. Authenticate with a single-use ticket.
+    Value: !Sub 'wss://${RealtimeSocketApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${StageName}'
+  RealtimeTableName:
+    Value: !Ref RealtimeTable
   RentalEngineTableName:
     Description: Persistent rentals and sandbox finance records.
     Value: !Ref RentalEngineTable

@@ -1,3 +1,5 @@
+import type { AdminCommand } from '../backend/src/domain/admin'
+export type { AdminCommand } from '../backend/src/domain/admin'
 import type { Book } from './catalog'
 import type { Community } from './communityState'
 import type { AdminAccountRecord } from './authService'
@@ -11,7 +13,7 @@ import type { ChatReport } from './realtime'
 export const adminPages = {
   overview: 'Platform overview', users: 'Users', listings: 'Book listings', rentals: 'Rental transactions', payments: 'Payments & refunds',
   settlements: 'Lender settlements', memberships: 'Memberships', communities: 'Communities', reports: 'Reported posts',
-  disputes: 'Disputes', verification: 'Verification requests', configuration: 'Platform configuration', audit: 'Audit logs',
+  disputes: 'Disputes', verification: 'Verification requests', configuration: 'Platform configuration', audit: 'Audit logs', notifications: 'Notification operations',
 } as const
 export type AdminPageKey = keyof typeof adminPages
 export const adminPath = (page: AdminPageKey = 'overview') => page === 'overview' ? '/admin' : `/admin/${page}`
@@ -19,19 +21,12 @@ export const getAdminPage = (path: string) => (Object.keys(adminPages) as AdminP
 export type AdminRole = 'operator' | 'moderator' | 'finance' | 'auditor'
 export type AdminPrincipal = { id: string; label: string; roles: readonly AdminRole[] }
 export const demoOperator: AdminPrincipal = { id: 'demo-operator', label: 'Demo operator', roles: ['operator'] }
-export type AdminCommand =
-  | { kind: 'user.status'; id: string; suspended: boolean }
-  | { kind: 'listing.remove'; id: string }
-  | { kind: 'post.moderate'; id: string; decision: 'Hidden' | 'Dismissed' | 'Restored' }
-  | { kind: 'chat.review'; id: string }
-  | { kind: 'dispute.review'; id: string; status: DisputeStatus }
-  | { kind: 'verification.review'; id: string; status: 'Approved' | 'Declined' }
-  | { kind: 'config.update'; id: keyof AdminConfig; enabled: boolean }
+
 const allowedPages: Record<AdminRole, AdminPageKey[]> = {
   operator: Object.keys(adminPages) as AdminPageKey[], moderator: ['overview', 'users', 'listings', 'communities', 'reports', 'disputes', 'verification'],
   finance: ['overview', 'rentals', 'payments', 'settlements', 'memberships'], auditor: ['audit'],
 }
-const commandPages: Record<AdminCommand['kind'], AdminPageKey> = { 'user.status': 'users', 'listing.remove': 'listings', 'post.moderate': 'reports', 'chat.review': 'reports', 'dispute.review': 'disputes', 'verification.review': 'verification', 'config.update': 'configuration' }
+const commandPages: Record<AdminCommand['kind'], AdminPageKey> = { 'user.status': 'users', 'listing.remove': 'listings', 'post.moderate': 'reports', 'chat.review': 'reports', 'dispute.review': 'disputes', 'verification.review': 'verification', 'config.update': 'configuration', 'listing.resolve': 'reports', 'membership.update': 'memberships', 'payout.complete': 'settlements' }
 export const canViewAdmin = (actor: AdminPrincipal | null, page: AdminPageKey) => Boolean(actor?.roles.some(role => allowedPages[role].includes(page)))
 export const canRunAdmin = (actor: AdminPrincipal | null, command: AdminCommand) => Boolean(actor?.roles.some(role => role === 'operator' || (role === 'moderator' && ['listing.remove', 'post.moderate', 'chat.review', 'dispute.review', 'verification.review'].includes(command.kind) && allowedPages[role].includes(commandPages[command.kind]))))
 export type AdminConfig = { registrationOpen: boolean; rentalsOpen: boolean }
@@ -55,13 +50,16 @@ const configCopy: Record<keyof AdminConfig, [string, string]> = {
   registrationOpen: ['New registrations', 'Controls new reader sign-ups in this tab. Existing accounts are unaffected.'],
   rentalsOpen: ['New rental requests', 'Controls new marketplace rental requests. Existing rentals continue.'],
 }
-const labelConfig = (id: keyof AdminConfig) => configCopy[id][0]
+const labelConfig = (id: keyof AdminConfig | 'remindersEnabled') => id === 'remindersEnabled' ? 'Automated reminders' : configCopy[id][0]
 export const describeCommand = (command: AdminCommand) => {
   switch (command.kind) {
     case 'user.status': return command.suspended ? 'Suspend user' : 'Restore user'
     case 'listing.remove': return 'Remove listing'
-    case 'post.moderate': return { Hidden: 'Hide reported post', Dismissed: 'Dismiss report', Restored: 'Restore post' }[command.decision]
+    case 'post.moderate': return { Hidden: 'Hide reported post', Dismissed: 'Dismiss report', Restored: 'Restore post', Upheld: 'Uphold decision', analysis: 'Request AI advice' }[command.decision]
     case 'chat.review': return 'Mark chat report reviewed'
+    case 'listing.resolve': return 'Mark listing report reviewed'
+    case 'membership.update': return 'Update sandbox membership'
+    case 'payout.complete': return 'Complete sandbox payout'
     case 'dispute.review': return `Dispute → ${command.status}`
     case 'verification.review': return `${command.status === 'Approved' ? 'Approve' : 'Decline'} verification`
     case 'config.update': return `${command.enabled ? 'Enable' : 'Pause'} ${labelConfig(command.id).toLowerCase()}`
@@ -135,6 +133,7 @@ export function adminRows(page: AdminPageKey, d: AdminData): RecordRow[] {
   const who = (id: string | null) => members.find(a => a.id === id || a.key === id || a.person === id)?.name ?? id ?? 'Marketplace demo lender'
   const rentalFor = (id: string) => d.rentals.find(r => r.id === id)
   switch (page) {
+    case 'notifications': return []
     case 'users': return members.map(a => ({
       id: a.id, name: a.name, sub: a.email || a.type, status: a.suspended ? 'Suspended' : a.active ? 'Active' : a.type !== 'Registered account' ? 'Demo profile' : a.verified ? 'Inactive' : 'Unverified email',
       value: `${a.rentals} rentals`, details: [['Account type', a.type], ['Email', a.email || 'No sign-in account'], ['Last observed activity', stamp(a.last)], ['Mock email verification', a.verified ? 'Verified' : 'Not verified']],

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb'
 import { BatchGetCommand, DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, TransactWriteCommand, type QueryCommandInput } from '@aws-sdk/lib-dynamodb'
 import { HttpError } from '../utils/http.ts'
-import { published, type BookData, type BookRecord, type ListingRecord, type Page, type ProfileRecord, type Query } from './model.ts'
+import { visibleListing, type BookData, type BookRecord, type ListingRecord, type Page, type ProfileRecord, type Query } from './model.ts'
 import { invalid } from './validation.ts'
 
 export interface MarketplaceStore {
@@ -80,7 +80,7 @@ export function createStore(tables: Tables, client = db): MarketplaceStore {
     async ensureProfile(id) {
       const existing = await get<ProfileRecord>(tables.users, { id })
       if (existing) return existing
-      const item = { id, profile: null, version: 1 }
+      const item = { id, profile: null, version: 1, createdAt: new Date().toISOString() }
       try {
         await client.send(new PutCommand({ TableName: tables.users, Item: item, ConditionExpression: 'attribute_not_exists(id)' }))
         return item
@@ -115,14 +115,14 @@ export function createStore(tables: Tables, client = db): MarketplaceStore {
       const index = owner ? 'ByOwner' : query.category ? 'ByCategory' : 'ByAvailability'
       const { items, cursor } = await readPage<{ id: string }>(tables.listings, query, field, partition, ['id', field, 'listingOrder'], index)
       const rows = await currentListings(items.map(item => item.id))
-      return { cursor, items: rows.filter(row => owner ? row.ownerId === owner : published(row.copy.status)
+      return { cursor, items: rows.filter(row => owner ? row.ownerId === owner : visibleListing(row)
         && (!query.category || query.category === row.book.category)
         && (!query.status || query.status === 'published' || query.status === row.copy.status)
         && (!query.city || query.city.toLowerCase() === row.copy.city.toLowerCase())
         && (query.priceMax === undefined || row.copy.pricePaise <= query.priceMax)) }
     },
     async saveListing(item, expected) {
-      const visible = published(item.copy.status)
+      const visible = visibleListing(item)
       const listing = { ...item, listingOrder: `${item.createdAt}#${item.id}`,
         marketAvailability: visible ? 'published' : undefined, marketCategory: visible ? item.book.category : undefined }
       const put = { TableName: tables.listings, Item: listing, ConditionExpression: expected === undefined ? 'attribute_not_exists(id)' : ownership,
@@ -150,7 +150,7 @@ export function createStore(tables: Tables, client = db): MarketplaceStore {
     },
     async wishlist(owner, query) {
       const { items, cursor } = await readPage<{ listingId: string }>(tables.wishlists, query, 'ownerId', owner, ['ownerId', 'listingId'])
-      return { cursor, items: (await currentListings(items.map(item => item.listingId))).filter(item => published(item.copy.status)) }
+      return { cursor, items: (await currentListings(items.map(item => item.listingId))).filter(visibleListing) }
     },
     async addWish(owner, id) {
       try {

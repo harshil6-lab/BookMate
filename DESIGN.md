@@ -1,4 +1,4 @@
-# DESIGN — BookMate / BookLoop Design System and Screen Inventory
+# DESIGN — BookMate Design System and Screen Inventory
 
 This document records the **actual implemented UI** in `src/`, not an aspirational redesign. Where the proposed product direction differs, it is labeled clearly. All colors are copied from `src/index.css` or utility classes in source.
 
@@ -6,13 +6,24 @@ This document records the **actual implemented UI** in `src/`, not an aspiration
 
 | Item | Current implementation | Product direction / note |
 | --- | --- | --- |
-| Product name | **BookLoop** everywhere in UI and seed data | Repository objective and commit history call the product **BookMate** |
-| Wordmark | `BookLoop.` with a gold-brown dot (`#91672c`) and an `BookOpen` icon tile | Proposed BookMate wordmark not designed or implemented |
-| Tagline | “Knowledge never stops circulating.” (`index.html` title and landing) | Same concept can remain, but naming needs an explicit product decision |
-| Demo emails | `reader@bookloop.example` | Renaming affects demo credentials, seeded community personas, tests, and user-facing copy |
-| `index.html` | `lang="en-IN"`, theme-color `#f8f5ed`, title `BookLoop — Knowledge never stops circulating.` | Proposed brand rename is out of scope for the documentation phase |
+| Product name | **BookMate** in user-facing copy and current demo data | The Phase 6.1 name is ready for the next approved release |
+| Wordmark | BookMate in outlined Playfair Display beside the custom open-book mark | Forest green, warm paper and muted-gold accents |
+| Tagline | “Knowledge never stops circulating.” (`index.html` title and landing) | BookMate title and landing |
+| Demo accounts | Three separate Cognito accounts planned for live acceptance | Historical local fixtures keep their existing identifiers |
+| `index.html` | `lang="en-IN"`, theme-color `#f8f5ed`, title `BookMate — Knowledge never stops circulating.` | The title changes when the updated frontend is released |
 
-Do not perform a brand rename as part of unrelated work. Treat it as a dedicated content/asset/i18n task.
+The open-book mark uses two facing pages, a clear center seam and a muted-gold binding. The horizontal lockup uses a 234 × 48 viewBox, with the mark and lettering optically aligned at the center. In the interface, `BrandLogo` displays the wordmark at 32 px high. The authentication panel and mobile admin header use the standalone mark at their existing icon sizes. Keep surrounding link labels for assistive technology when using a decorative logo. [Playfair Display source and license](https://github.com/google/fonts/tree/main/ofl/playfairdisplay)
+
+| Asset | Use |
+| --- | --- |
+| [Horizontal logo](public/brand/bookmate.svg) and [dark-surface logo](public/brand/bookmate-dark.svg) | Navigation, footer and admin identity |
+| [Standalone mark](public/brand/bookmate-mark.svg) and [dark-surface mark](public/brand/bookmate-mark-dark.svg) | Compact surfaces |
+| [Monochrome logo](public/brand/bookmate-mono.svg) | Single-ink reproduction |
+| [Favicon SVG](public/favicon.svg), [ICO](public/favicon.ico) and [32 px PNG](public/favicon-32x32.png) | Browser tabs and compatibility fallback |
+| [Apple touch icon](public/apple-touch-icon.png), [192 px icon](public/icon-192.png) and [512 px icon](public/icon-512.png) | Home-screen and app shortcuts via [manifest](public/site.webmanifest) |
+| [Open Graph image](public/brand/bookmate-social.png) | 1200 × 630 share image for the approved CloudFront frontend |
+
+The favicon removes the page lines and retains the page silhouette and binding for legibility at 16 px. Existing draft storage keys, trust policy identifiers, historical fixture identifiers, Cognito configuration, AWS resources and persisted records are retained.
 
 ## Design direction (implemented)
 

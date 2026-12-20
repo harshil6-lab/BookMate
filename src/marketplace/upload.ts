@@ -3,13 +3,13 @@ type UploadSlot = ImageSlot | 'before' | 'after' | 'dispute'
 
 type Request = (path: `/${string}`, init?: RequestInit) => Promise<unknown>
 
-export async function uploadImage(request: Request, slot: UploadSlot, blob: Blob, path: `/${string}` = '/me/uploads') {
+export async function uploadImage(request: Request, slot: UploadSlot, blob: Blob, path: `/${string}` = '/me/uploads', signal?: AbortSignal) {
   const ticket = await request(path, { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ slot, contentType: blob.type, size: blob.size }) }) as { url: string; fields: Record<string, string>; key: string }
   const form = new FormData()
   for (const [key, value] of Object.entries(ticket.fields)) form.append(key, value)
   form.append('file', blob)
-  const result = await fetch(ticket.url, { method: 'POST', body: form, credentials: 'omit', redirect: 'error' })
+  const result = await fetch(ticket.url, { method: 'POST', body: form, credentials: 'omit', redirect: 'error', signal })
   if (!result.ok) throw new Error('The photograph could not be uploaded. Try again.')
   return ticket.key
 }

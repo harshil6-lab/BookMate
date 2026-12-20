@@ -1,0 +1,75 @@
+name: BookMate CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bookmate-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      AWS_DEFAULT_REGION: ap-south-1
+      AWS_EC2_METADATA_DISABLED: 'true'
+      SAM_CLI_TELEMETRY: '0'
+      DYNAMODB_LOCAL_PORT: '8017'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+      - name: Install frozen dependencies
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+          npm --prefix backend ci
+      - name: Audit locked dependencies
+        run: |
+          pnpm audit --audit-level low
+          npm --prefix backend audit --audit-level low
+      - name: Run frontend checks
+        run: |
+          pnpm typecheck
+          pnpm test
+          pnpm test:auth
+          pnpm test:realtime
+          node --test scripts/test-hosting.mjs scripts/test-demo.mjs
+          pwsh -NoProfile -File scripts/test-hosting.ps1
+      - name: Build the frontend with fixture hosting configuration
+        env:
+          VITE_API_BASE_URL: https://fixturehttp.execute-api.ap-south-1.amazonaws.com/dev
+          VITE_AWS_REGION: ap-south-1
+          VITE_COGNITO_USER_POOL_ID: ap-south-1_BookmateFixture
+          VITE_COGNITO_CLIENT_ID: bookmatefixtureclient
+          VITE_WS_URL: wss://fixturews.execute-api.ap-south-1.amazonaws.com/dev
+        run: pnpm build --mode hosting
+      - name: Run backend checks
+        run: |
+          npm --prefix backend run typecheck
+          npm --prefix backend test
+      - name: Run DynamoDB Local integration
+        run: |
+          docker run --rm -d --name bookmate-ci-dynamodb -p 127.0.0.1:8017:8000 amazon/dynamodb-local:3.3.2 -jar DynamoDBLocal.jar -inMemory -sharedDb
+          trap 'docker stop bookmate-ci-dynamodb >/dev/null 2>&1 || true' EXIT
+          timeout 45 bash -c 'until curl --silent --output /dev/null --max-time 1 http://127.0.0.1:8017/; do sleep 1; done'
+          npm --prefix backend run test:integration
+      - name: Install SAM CLI
+        run: pipx install aws-sam-cli==1.175.0
+      - name: Lint and build SAM
+        run: |
+          export PATH="$PWD/backend/node_modules/.bin:$PATH"
+          "$(pipx environment --value PIPX_LOCAL_VENVS)/aws-sam-cli/bin/python" scripts/test-backend-cors.py
+          sam validate --lint --template-file infrastructure/template.yaml --region ap-south-1
+          pwsh -NoProfile -File scripts/Deploy-BookMateWeb.ps1 -Action Validate
+          sam build --template-file infrastructure/template.yaml --parallel

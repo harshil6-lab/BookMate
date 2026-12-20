@@ -289,7 +289,7 @@ See `ARCHITECTURE.md` and `DATABASE.md` for the full design. Practical rules for
 - Do not rewrite history, force-push, amend others' commits, or merge without explicit approval.
 - Keep diffs focused. Do not reformat entire files with `oxfmt` unless the change requires it; avoid noisy unrelated churn.
 - Preserve existing user work and untracked directories (`.refact/` exists and is platform-managed; leave it alone).
-- When you discover a mismatch between docs and code, update the docs only if that is in scope; otherwise report it. Do not silently "fix" product decisions (for example BookMate vs BookLoop naming or pricing) without approval.
+- When you discover a mismatch between docs and code, update the docs only if that is in scope; otherwise report it. Do not silently "fix" product decisions (for example product naming or pricing) without approval.
 
 ## 15. Quick checklist before finishing a task
 

@@ -188,6 +188,8 @@ test('concurrent payment retries create one immutable invoice and ledger entry',
   assert.equal(charges.length, 1)
   assert.equal(charges[0].changes.depositHeldPaise, 9200)
   assert.deepEqual(charges[0].changes.payments, rental.payments)
+  const notices = Items!.filter(item => String(item.sk).startsWith('OUTBOX#')).map(item => JSON.parse(item.notice))
+  assert.equal(notices.filter(notice => notice.title === 'Sandbox payment recorded').length, 1)
 })
 
 test('OTP is borrower-only, attempt-limited, expiring and single-use across processes', async () => {
@@ -288,4 +290,74 @@ test('disputed deposits stay on hold until independent admin resolution and refu
   await f.service.finance(f.admin, randomUUID(), { kind: 'completePayout', owner: f.lender.sub, id: payout.id })
   const result = await client.send(new GetCommand({ TableName: tables.engine, Key: { pk: `USER#${f.lender.sub}`, sk: 'ACCOUNT' } }))
   assert.ok(result.Item!.account.payouts[0].completed)
+})
+
+
+test('scheduled expiry releases an unpaid reservation atomically and is safe to replay', async () => {
+  const f = await fixture()
+  const id = await f.request()
+  await f.command(f.lender, id, { kind: 'accept' })
+  const when = new Date('2026-12-20T15:00:00Z')
+  await Promise.all([f.service.automateRental(id, when, true), f.service.automateRental(id, when, true)])
+  await f.service.automateRental(id, when, true)
+  assert.equal((await f.store.rental(id))!.rental.status, 'CANCELLED')
+  assert.equal((await f.store.listing(f.id))!.copy.status, 'available')
+  assert.deepEqual((await f.store.calendar(f.id))?.reservations, [])
+  const { Items } = await client.send(new QueryCommand({ TableName: tables.engine,
+    KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)', ExpressionAttributeValues: { ':pk': `RENTAL#${id}`, ':prefix': 'OUTBOX#' } }))
+  assert.equal(Items!.filter(item => JSON.parse(item.notice).title === 'Unpaid reservation expired').length, 1)
+})
+
+test('due-date reminders deduplicate, overdue still holds custody, and automated jobs skip disputes', async () => {
+  const f = await fixture()
+  const rentalId = await f.active()
+  const due = new Date('2026-12-21T15:00:00Z')
+  await Promise.all([f.service.automateRental(rentalId, due, true), f.service.automateRental(rentalId, due, true)])
+  const key = { pk: `RENTAL#${rentalId}`, sk: 'OUTBOX#REMINDER#due-2026-12-22' }
+  const reply = await client.send(new GetCommand({ TableName: tables.engine, Key: key }))
+  assert.equal(JSON.parse(reply.Item!.notice).audience[0], f.borrower.sub)
+  f.now.date = new Date('2026-12-24T10:00:00Z')
+  await f.service.automateRental(rentalId, f.now.date, true)
+  assert.equal((await f.store.rental(rentalId))!.rental.status, 'OVERDUE')
+  assert.equal((await f.store.listing(f.id))!.copy.status, 'rented')
+  await f.command(f.borrower, rentalId, { kind: 'fileCase', input: { rentalId, category: 'Deposit disagreement', description: 'Review this balance independently.', evidence: [] } })
+  const prior = (await f.store.rental(rentalId))!
+  await f.service.automateRental(rentalId, new Date('2026-12-30T10:00:00Z'), true)
+  assert.equal((await f.store.rental(rentalId))!.version, prior.version)
+  assert.equal((await f.store.rental(rentalId))!.rental.status, 'DISPUTED')
+  assert.equal((await f.store.listing(f.id))!.copy.status, 'rented')
+})
+
+test('scheduled membership expiry is idempotent and never charges a cancelled plan', async () => {
+  const f = await fixture()
+  await f.service.finance(f.borrower, randomUUID(), { kind: 'plan', plan: 'reader', action: 'upgrade' })
+  await f.service.finance(f.borrower, randomUUID(), { kind: 'plan', plan: 'lender', action: 'upgrade' })
+  await f.service.finance(f.borrower, randomUUID(), { kind: 'plan', plan: 'reader', action: 'cancel' })
+  f.now.date = new Date('2027-01-20T10:00:00Z')
+  await Promise.all([f.service.automateMembership(f.borrower.sub, f.now.date, true), f.service.automateMembership(f.borrower.sub, f.now.date, true)])
+  await f.service.automateMembership(f.borrower.sub, f.now.date, true)
+  const expired = (await f.store.account(f.borrower.sub))!
+  assert.equal(expired.account.charges.length, 2)
+  assert.equal(expired.version, 4)
+  assert.ok(expired.account.memberships.reader?.expiredAt)
+  assert.ok(expired.account.memberships.lender?.expiredAt)
+  await assert.rejects(f.service.finance(f.admin, randomUUID(), { kind: 'adminPlan', owner: f.borrower.sub, plan: 'reader', action: 'renew', reason: 'Recorded authorized sandbox consent.' }), status(409))
+  const renew = () => f.service.finance(f.admin, randomUUID(), { kind: 'adminPlan', owner: f.borrower.sub, plan: 'lender', action: 'renew', reason: 'Recorded authorized sandbox consent.' })
+  assert.equal((await Promise.allSettled([renew(), renew()])).filter(result => result.status === 'fulfilled').length, 1)
+  assert.equal((await f.store.account(f.borrower.sub))?.account.charges.length, 3)
+})
+
+
+test('concurrent explicit renewals cannot record two charges for the same plan on one business day', async () => {
+  const f = await fixture()
+  for (const plan of ['reader', 'lender'] as const) {
+    await f.service.finance(f.borrower, randomUUID(), { kind: 'plan', plan, action: 'upgrade' })
+  }
+  const renew = () => f.service.finance(f.borrower, randomUUID(), { kind: 'plan', plan: 'reader', action: 'renew' })
+  const answers = await Promise.allSettled([renew(), renew()])
+  assert.equal(answers.filter(answer => answer.status === 'fulfilled').length, 1)
+  await f.service.finance(f.borrower, randomUUID(), { kind: 'plan', plan: 'lender', action: 'renew' })
+  const account = (await f.store.account(f.borrower.sub))!.account
+  assert.equal(account.charges.filter(charge => charge.plan === 'reader' && charge.kind === 'Renewal').length, 1)
+  assert.equal(account.charges.filter(charge => charge.plan === 'lender' && charge.kind === 'Renewal').length, 1)
 })

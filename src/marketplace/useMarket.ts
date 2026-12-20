@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Book } from '../catalog'
-import { marketplace } from './api'
+import { marketplace, marketplaceFor } from './api'
 
 type Collection = { books: Book[]; partial: boolean }
 type Load = { scope: string; books: Book[]; partial: boolean; loading: boolean; error: string }
@@ -47,27 +47,32 @@ function useCollection(scope: string, load: (signal: AbortSignal) => Promise<Col
   }
 }
 
-export function useMarket(readerId: string, detailId: string) {
-  const publicList = useCollection('public', marketplace.list)
-  const mine = useCollection(readerId, marketplace.mine)
-  const wishlist = useCollection(readerId, marketplace.wishlist)
+export function useMarket(readerId: string, detailId: string, enabled = true) {
+  const publicList = useCollection(enabled ? 'public' : '', marketplace.list)
+  const api = useMemo(() => marketplaceFor(readerId), [readerId])
+  const mine = useCollection(enabled ? readerId : '', api.mine)
+  const wishlist = useCollection(enabled ? readerId : '', api.wishlist)
   const [detail, setDetail] = useState<{ id: string; book?: Book; error?: string }>()
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     if (!detailId) return
     const controller = new AbortController()
-    const load = () => { void marketplace.get(detailId, controller.signal).then(book => {
+    let pending = false
+    const load = () => {
+      if (pending) return
+      pending = true
+      void marketplace.get(detailId, controller.signal).then(book => {
       if (!controller.signal.aborted) setDetail({ id: detailId, book })
     }).catch(error => {
       if (!controller.signal.aborted) setDetail({ id: detailId, error: error instanceof Error ? error.message : 'Could not load this listing.' })
-    }) }
+    }).finally(() => { pending = false }) }
     load()
     const timer = window.setInterval(load, 7 * 60_000)
     window.addEventListener('focus', load)
     return () => { controller.abort(); window.clearInterval(timer); window.removeEventListener('focus', load) }
   }, [detailId, attempt])
   return {
-    publicList, mine, wishlist, detail: detail?.id === detailId ? detail : undefined, retryDetail: () => { setDetail(undefined); setAttempt(value => value + 1) },
+    api, publicList, mine, wishlist, detail: detail?.id === detailId ? detail : undefined, retryDetail: () => { setDetail(undefined); setAttempt(value => value + 1) },
     updateBook: (book: Book) => {
       mine.update(books => [book, ...books.filter(item => item.id !== book.id)])
       publicList.update(books => book.paused ? books.filter(item => item.id !== book.id) : [book, ...books.filter(item => item.id !== book.id)])

@@ -11,7 +11,10 @@ function groups(value: unknown): string[] {
   const claim = value.trim()
   if (claim.startsWith('[') && claim.endsWith(']')) {
     try { return groups(JSON.parse(claim) as unknown) }
-    catch { return claim.slice(1, -1).split(',').map(group => group.trim()) }
+    catch {
+      const plain = claim.slice(1, -1).split(',').map(group => group.trim())
+      return plain.every(group => /^[a-zA-Z0-9_.-]+$/.test(group)) ? plain : []
+    }
   }
   return claim.split(',').map(group => group.trim())
 }
@@ -20,9 +23,9 @@ export function requirePrincipal(event: APIGatewayProxyEventV2WithJWTAuthorizer,
   const jwt = event.requestContext?.authorizer?.jwt
   const claims = jwt?.claims
   const expires = Number(claims?.exp)
-  if (!claims || claims.token_use !== 'access' || claims.iss !== config.issuer || claims.client_id !== config.clientId
-    || typeof claims.sub !== 'string' || !claims.sub.trim()
-    || !Number.isFinite(expires) || expires <= Math.floor(Date.now() / 1000)) {
+  if (!config.issuer || !config.clientId || !claims || claims.token_use !== 'access' || claims.iss !== config.issuer || claims.client_id !== config.clientId
+    || typeof claims.sub !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(claims.sub)
+    || !Number.isSafeInteger(expires) || expires <= Math.floor(Date.now() / 1000)) {
     throw new HttpError(401, 'UNAUTHORIZED', 'A valid Cognito access token is required.')
   }
   if (!jwt.scopes?.includes(selfServiceScope)) {

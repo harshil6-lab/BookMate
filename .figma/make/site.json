@@ -1,5 +1,12 @@
 {
-  "description": "A peer-to-peer book rental marketplace for readers to discover, rent, and lend books, connect with communities, and earn from sharing their shelves.",
+  "title": "BookMate — Knowledge never stops circulating.",
+  "description": "Borrow, lend, and discover physical books with BookMate, a community of readers across India.",
+  "icons": {
+    "icon": "/favicon-32x32.png"
+  },
+  "openGraph": {
+    "image": "https://d1lgxn99okjsj5.cloudfront.net/brand/bookmate-social.png"
+  },
   "robots": {
     "index": false
   },

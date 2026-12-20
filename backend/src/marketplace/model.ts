@@ -21,10 +21,10 @@ export type CopyData = {
 }
 export type ProfileData = { name: string; city: string; institution?: string; interests?: string; categories: BookData['category'][] }
 export type PublicProfile = ProfileData & { id: string; photo?: string }
-export type ProfileRecord = { id: string; profile: ProfileData | null; imageKey?: string; version: number }
+export type ProfileRecord = { id: string; profile: ProfileData | null; imageKey?: string; version: number; createdAt?: string }
 export type ListingRecord = {
   id: string; ownerId: string; bookId: string; book: BookData; copy: CopyData
-  imageKeys: Partial<Record<PhotoSlot, string>>; createdAt: string; updatedAt: string; version: number; activeRentals?: number; creationHash?: string
+  imageKeys: Partial<Record<PhotoSlot, string>>; createdAt: string; updatedAt: string; version: number; activeRentals?: number; creationHash?: string; moderated?: boolean
 }
 export type ListingView = Omit<ListingRecord, 'imageKeys' | 'activeRentals' | 'creationHash'> & {
   photos: Partial<Record<PhotoSlot, string>>; ownerName?: string; promoted?: boolean
@@ -32,3 +32,4 @@ export type ListingView = Omit<ListingRecord, 'imageKeys' | 'activeRentals' | 'c
 export type BookRecord = BookData & { id: string }
 export type Query = { limit: number; cursor?: string; category?: BookData['category']; status?: StatusFilter; isbn?: string; order: 'newest' | 'oldest'; city?: string; priceMax?: number }
 export const published = (status: ListingStatus) => status === 'available' || status === 'reserved' || status === 'rented'
+export const visibleListing = (listing: Pick<ListingRecord, 'moderated' | 'copy'>) => !listing.moderated && published(listing.copy.status)

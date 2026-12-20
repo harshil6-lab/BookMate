@@ -42,3 +42,16 @@ test('signup and recovery password validation matches the deployed pool policy',
     assert.equal(strongPassword(value), false)
   }
 })
+
+
+test('a cancelled request neither reads a session nor sends an API request', async () => {
+  const controller = new AbortController()
+  controller.abort()
+  let lookups = 0
+  let requests = 0
+  const request = createAuthenticatedClient('https://api.example.test/dev', async () => { lookups++; return 'test-token' },
+    async () => { requests++; return Response.json({}) })
+  await assert.rejects(request('/me', { signal: controller.signal }), { name: 'AbortError' })
+  assert.equal(lookups, 0)
+  assert.equal(requests, 0)
+})

@@ -3,31 +3,27 @@ import type { APIGatewayProxyEventV2WithJWTAuthorizer } from 'aws-lambda'
 import { hasPlan, type FinanceAccount } from '../domain/finance.ts'
 import { businessDay } from '../domain/listingDetails.ts'
 import { readConfig } from '../config/environment.ts'
+import { createPolicy } from '../admin/policy.ts'
 import { requirePrincipal } from '../middleware/authorization.ts'
 import { corsHeaders } from '../middleware/cors.ts'
-import { errorResponse, HttpError, json } from '../utils/http.ts'
+import { errorResponse, HttpError, json, readJsonBody as body } from '../utils/http.ts'
 import { logRequest } from '../utils/logging.ts'
 import { maxImageBytes, ownedUpload, uploadType, type MediaStore } from './images.ts'
-import { published, type ImageSlot, type ListingRecord, type ListingView, type Page, type PhotoSlot, type ProfileRecord } from './model.ts'
+import { visibleListing, type ImageSlot, type ListingRecord, type ListingView, type Page, type PhotoSlot, type ProfileRecord } from './model.ts'
 import { bookId, conflict, type MarketplaceStore } from './store.ts'
 import { bookData, copyData, fields, id, invalid, number, pageQuery, profileData, slot, text, uploads, version } from './validation.ts'
 
 type Event = APIGatewayProxyEventV2WithJWTAuthorizer
 type Benefits = Pick<FinanceAccount, 'memberships' | 'promoted'>
 const notFound = () => new HttpError(404, 'NOT_FOUND', 'The requested record was not found.')
-function body(event: Event) {
-  if (!event.body || event.isBase64Encoded || Buffer.byteLength(event.body) > 24000) return invalid('Send a JSON object under 24 KB.')
-  try { return JSON.parse(event.body) as unknown }
-  catch { return invalid('The request contains invalid JSON.') }
-}
 
 export function createMarketplaceHandler(store: MarketplaceStore, media: MediaStore, env: NodeJS.ProcessEnv = process.env,
   membership: (id: string) => Promise<Benefits | undefined> = async () => undefined) {
   async function profileView(row: ProfileRecord) {
     return row.profile && { ...row.profile, id: row.id, photo: row.imageKey ? await media.read(row.imageKey) : undefined }
   }
-  const view = async ({ imageKeys, activeRentals: _activeRentals, id, ownerId, bookId, book, copy, createdAt, updatedAt, version }: ListingRecord, ownerName?: string, finance?: Benefits): Promise<ListingView> => ({
-    id, ownerId, bookId, book, copy, createdAt, updatedAt, version, ownerName,
+  const view = async ({ imageKeys, activeRentals: _activeRentals, id, ownerId, bookId, book, copy, createdAt, updatedAt, version, moderated }: ListingRecord, ownerName?: string, finance?: Benefits): Promise<ListingView> => ({
+    id, ownerId, bookId, book, copy, createdAt, updatedAt, version, moderated, ownerName,
     promoted: copy.status === 'available' && Boolean(finance && hasPlan(finance, 'lender', businessDay(new Date())) && finance.promoted.includes(id)),
     photos: Object.fromEntries(await Promise.all(Object.entries(imageKeys).map(async ([slot, key]) => [slot, await media.read(key)]))),
   })
@@ -49,7 +45,7 @@ export function createMarketplaceHandler(store: MarketplaceStore, media: MediaSt
   async function owned(id: string, owner: string, expected: number) {
     const item = await store.listing(id)
     if (!item) throw notFound()
-    if (item.ownerId !== owner) throw new HttpError(403, 'FORBIDDEN', 'Only the listing owner can make this change.')
+    if (item.moderated || item.ownerId !== owner) throw new HttpError(403, 'FORBIDDEN', 'Only the listing owner can make this change.')
     if (item.version !== expected || item.activeRentals || item.copy.status === 'reserved' || item.copy.status === 'rented') throw conflict()
     return item
   }
@@ -97,7 +93,7 @@ export function createMarketplaceHandler(store: MarketplaceStore, media: MediaSt
       case 'GET /listings': return ok(await pageView(await store.listings(pageQuery(query, 'market'))))
       case 'GET /listings/{id}': {
         const item = await store.listing(id(params.id))
-        if (!item || !published(item.copy.status)) throw notFound()
+        if (!item || !visibleListing(item)) throw notFound()
         const [profile, finance] = await Promise.all([store.profile(item.ownerId), membership(item.ownerId)])
         return ok(await view(item, profile?.profile?.name, finance))
       }
@@ -114,6 +110,7 @@ export function createMarketplaceHandler(store: MarketplaceStore, media: MediaSt
     if (!issuer || !clientId) throw new Error('Missing Cognito configuration')
     const principal = requirePrincipal(event, { issuer, clientId })
     const owner = id(principal.sub)
+    if (route === 'POST /listings' || route === 'PATCH /listings/{id}') await createPolicy(env.ADMIN_TABLE).check(owner)
     switch (route) {
       case 'GET /me': {
         const row = await store.ensureProfile(owner)

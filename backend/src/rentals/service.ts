@@ -1,10 +1,12 @@
+import { createRentalAutomation } from './automation.ts'
 import { createHash, randomInt, randomUUID } from 'node:crypto'
+import { domainNotice } from '../realtime/outbox.ts'
 import { accountRates, changePlan, completePayout, emptyFinance, hasPlan, requestPayout, type PaidPlan, type PlanAction } from '../domain/finance.ts'
-import { businessDay, calculateRental, type RentalQuote } from '../domain/listingDetails.ts'
+import { addDays, businessDay, calculateRental, type RentalQuote } from '../domain/listingDetails.ts'
 import { canDispute, createRental, decorateOverdue, hasCopy, rentalDocuments, reservationConflict, transition, type Command, type Rental, type Reservation, type Role } from '../domain/rentalLifecycle.ts'
 import { advanceCase, fileCase, type DisputeInput, type DisputeStatus, type Evidence } from '../domain/trustModel.ts'
 import { asBook } from '../marketplace/asBook.ts'
-import { published, type ListingRecord } from '../marketplace/model.ts'
+import { visibleListing, type ListingRecord } from '../marketplace/model.ts'
 import { requireRole, type Principal } from '../middleware/authorization.ts'
 import { HttpError } from '../utils/http.ts'
 import { accountKey, calendarKey, pointer, rentalKey, type Acknowledgement, type Commit, type Key, type RentalRow } from './records.ts'
@@ -38,7 +40,8 @@ export type RentalCommand = Exclude<Command, { kind: 'resolve' | 'dispute' }>
 export type FinanceCommand =
   | { kind: 'plan'; plan: PaidPlan; action: PlanAction }
   | { kind: 'payout' }
-  | { kind: 'completePayout'; owner: string; id: string }
+  | { kind: 'completePayout'; owner: string; id: string; reason?: string }
+  | { kind: 'adminPlan'; owner: string; plan: PaidPlan; action: 'renew' | 'cancel' | 'resume'; reason: string }
   | { kind: 'promote'; listingId: string }
 export type RentalIntent = { listingId: string; start: string; end: string; method: RentalQuote['method'] }
 const borrowerActions = new Set(['checkout', 'pay', 'discount', 'extend', 'return', 'issueOtp', 'confirmReturn'])
@@ -58,7 +61,7 @@ function financialChange(before: Rental, after: Rental) {
   }
 }
 
-export function createRentalService(store: RentalStore, clock = () => new Date()) {
+export function createRentalService(store: RentalStore, clock = () => new Date(), authorizeNew = async (_actor: string) => {}) {
   async function write(principal: Principal, key: string, action: string, subject: unknown,
     prepare: (now: Date) => Promise<{ change: Commit; id: string; audit: object; failure?: HttpError }>): Promise<Acknowledgement> {
     const fingerprint = digest([action, subject])
@@ -73,9 +76,13 @@ export function createRentalService(store: RentalStore, clock = () => new Date()
       const { change, id, audit, failure } = await prepare(now)
       const result: Acknowledgement = { sandbox: true, id, version: change.state.version }
       const at = now.toISOString()
+      const state = change.state
+      const rental = 'rental' in state ? (state as RentalRow).rental : undefined
+      const notice = failure ? undefined : domainNotice(action, id, result.version, at, rental, rental?.quote.end !== (audit as { previousEnd?: string }).previousEnd ? 'yes' : undefined)
       try {
         await store.commit({
           ...change,
+          outbox: notice && { pk: state.pk, sk: `OUTBOX#${result.version}`, notice: JSON.stringify(notice) },
           receipt: failure ? undefined : { ...receiptKey, fingerprint, result, at },
           audit: { pk: change.state.pk, sk: `AUDIT#${String(result.version).padStart(12, '0')}`, actor: principal.sub, action, at, sandbox: true, changes: audit },
         })
@@ -91,7 +98,7 @@ export function createRentalService(store: RentalStore, clock = () => new Date()
 
   async function pricing(actor: string, input: RentalIntent, today: string) {
     const item = await store.listing(input.listingId)
-    if (!item || !published(item.copy.status)) throw missing()
+    if (!item || !visibleListing(item)) throw missing()
     if (item.ownerId === actor) throw forbidden()
     const [borrower, lender, calendar] = await Promise.all([store.account(actor), store.account(item.ownerId), store.calendar(item.id)])
     const book = listingBook(item)
@@ -107,8 +114,9 @@ export function createRentalService(store: RentalStore, clock = () => new Date()
     const rental = decorateOverdue([row.rental], businessDay(now), now)[0]
     if (rental === row.rental) return row
     const state = { ...row, rental, version: row.version + 1 }
+    const notice = domainNotice('overdue', rental.id, state.version, now.toISOString(), rental)
     try {
-      await store.commit({ state, audit: {
+      await store.commit({ state, outbox: notice && { pk: row.pk, sk: `OUTBOX#${state.version}`, notice: JSON.stringify(notice) }, audit: {
         pk: row.pk, sk: `AUDIT#${String(state.version).padStart(12, '0')}`, actor: 'system', action: 'overdue',
         at: now.toISOString(), sandbox: true, changes: { from: 'ACTIVE', to: 'OVERDUE' },
       } })
@@ -140,10 +148,19 @@ export function createRentalService(store: RentalStore, clock = () => new Date()
   }
 
   return {
+    ...createRentalAutomation(store, { overdue, async expire(row, now, extension) {
+      const rental = row.rental
+      const [calendar, listing] = await Promise.all([store.calendar(rental.book.id), store.listing(rental.book.id)])
+      const next = domain(() => transition(rental, extension ? { kind: 'decideExtension', yes: false } : { kind: 'cancel', reason: 'The response deadline expired.' },
+        'lender', calendar?.reservations ?? [], businessDay(now), now))
+      const state = { ...row, version: row.version + 1, rental: next, otp: undefined }
+      return { state, ...calendarChange(state, next, calendar, listing) }
+    } }),
     async quote(principal: Principal, input: RentalIntent) {
       return { sandbox: true, quote: (await pricing(principal.sub, input, businessDay(clock()))).quote }
     },
     create: (principal: Principal, key: string, input: RentalIntent) => write(principal, key, 'request', input, async now => {
+      await authorizeNew(principal.sub)
       const today = businessDay(now)
       const { item, borrower, lender, calendar, quote, rates } = await pricing(principal.sub, input, today)
       const [borrowerProfile, lenderProfile] = await Promise.all([store.profile(principal.sub), store.profile(item.ownerId)])
@@ -209,7 +226,7 @@ export function createRentalService(store: RentalStore, clock = () => new Date()
         const all = calendar?.reservations ?? []
         const apply = (cmd: Command, actor = role!) => domain(() => transition(rental, cmd, actor, all, today, now, boundedEvidence))
         if (command.kind === 'accept') {
-          if (!item || !published(item.copy.status)) throw conflict('This listing is no longer rentable.')
+          if (!item || !visibleListing(item)) throw conflict('This listing is no longer rentable.')
           const current = listingBook(item)
           const terms = (book: Rental['book']) => [book.price, book.deposit, book.minDays, book.maxDays, book.terms]
           if (digest(terms(current)) !== digest(terms(rental.book))) throw conflict('The listing terms changed. Decline this request and ask the borrower to send a new one.')
@@ -272,14 +289,14 @@ export function createRentalService(store: RentalStore, clock = () => new Date()
         if (rental.handoff?.code) rental = { ...rental, handoff: { ...rental.handoff, code: '' } }
         const state = { ...row, version: row.version + 1, rental, otp, releaseAt, cases }
         return {
-          id, audit: { from: original.status, to: rental.status, ...financialChange(original, rental),
-            case: command.kind === 'case' ? { id: command.id, status: command.status } : undefined },
+          id, audit: { from: original.status, to: rental.status, previousEnd: original.quote.end, ...financialChange(original, rental),
+            case: command.kind === 'case' ? { id: command.id, status: command.status, reason: command.note, correlation: key } : undefined },
           change: { state, ...(rental !== original ? calendarChange(state, rental, calendar, item) : {}), listingVersion: command.kind === 'accept' ? item : undefined,
             pointers: command.kind === 'fileCase' && row.cases.length === 0 ? [{ pk: 'DISPUTES', sk: `RENTAL#${id}` }] : undefined },
         }
       }),
     finance: (principal: Principal, key: string, command: FinanceCommand) => write(principal, key, command.kind, command, async now => {
-      const owner = command.kind === 'completePayout' ? command.owner : principal.sub
+      const owner = command.kind === 'completePayout' || command.kind === 'adminPlan' ? command.owner : principal.sub
       const current = await store.account(owner)
       const account = current?.account ?? emptyFinance
       const today = businessDay(now)
@@ -287,8 +304,19 @@ export function createRentalService(store: RentalStore, clock = () => new Date()
       let next
       switch (command.kind) {
         case 'plan':
+          if (command.action === 'renew' && account.charges.some(charge => charge.plan === command.plan && charge.kind === 'Renewal' && businessDay(new Date(charge.at)) === today)) {
+            throw conflict('This plan already has a sandbox renewal recorded today.')
+          }
           next = domain(() => changePlan(account, command.plan, command.action, today, now))
           break
+        case 'adminPlan': {
+          requireRole(principal, 'admin')
+          if (owner === principal.sub || command.reason.trim().length < 8) throw forbidden()
+          const membership = account.memberships[command.plan]
+          if (command.action === 'renew' && (!membership || membership.cancelling || membership.end > addDays(today, 7))) throw conflict('Renewal is available near the end of an eligible, non-cancelled membership.')
+          next = domain(() => changePlan(account, command.plan, command.action, today, now))
+          break
+        }
         case 'payout': {
           const rows = await store.index(`USER#${owner}`)
           next = domain(() => requestPayout(account, rows.map(row => row.rental), owner, now))
@@ -296,6 +324,7 @@ export function createRentalService(store: RentalStore, clock = () => new Date()
         }
         case 'completePayout':
           requireRole(principal, 'admin')
+          if (owner === principal.sub || command.reason !== undefined && command.reason.trim().length < 8) throw forbidden()
           next = domain(() => completePayout(account, command.id, now))
           break
         case 'promote': {
@@ -311,7 +340,7 @@ export function createRentalService(store: RentalStore, clock = () => new Date()
       const state = { ...accountKey(owner), version: (current?.version ?? 0) + 1, account: next }
       return {
         id: owner, change: { state, listingVersion },
-        audit: { command, membership: command.kind === 'plan' ? next.memberships[command.plan] : undefined,
+        audit: { command, correlation: key, membership: command.kind === 'plan' ? next.memberships[command.plan] : undefined,
           charge: next.charges.length > account.charges.length ? next.charges[0] : undefined,
           payout: command.kind === 'payout' ? next.payouts[0] : command.kind === 'completePayout' ? next.payouts.find(p => p.id === command.id) : undefined },
       }

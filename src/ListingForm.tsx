@@ -2,7 +2,8 @@ import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronLeft, ChevronRight, Clou
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import type { ReaderProfile } from './authService'
 import { bookFromDraft, categories, inr, type Book, type ListingDraft } from './catalog'
-import { suggestListingCopy, suggestListingRate } from './conciergeService'
+import { aiApi, type Metadata, type Price } from './ai/api'
+import { ModerationAdvice, useAiAction } from './ai/Advice'
 import InspectionViewer, { DetailPhoto } from './InspectionViewer'
 import { addDays, dateKey, dateText } from './listingDetails'
 import { freeRates, money, percent, rentalAmounts, toPaise } from './money'
@@ -92,34 +93,32 @@ function ReviewBlock({ title, edit, children }: { title: string; edit: () => voi
   return <section className="rounded-lg border border-rule p-4"><div className="flex items-center justify-between gap-2"><h3 className="font-editorial text-xl font-semibold text-forest">{title}</h3><Action variant="quiet" onClick={edit} aria-label={`Edit ${title.toLowerCase()}`}>Edit</Action></div><div className={muted}>{children}</div></section>
 }
 
-function ListingAssistant({ mode, draft, inventory, apply }: { mode: 'copy' | 'rate'; draft: WizardDraft; inventory: readonly Book[]; apply: (value: string) => void }) {
-  const [open, setOpen] = useState(false)
-  const [applied, setApplied] = useState('')
-  const copy = mode === 'copy' ? suggestListingCopy(draft) : ''
-  const rate = mode === 'rate' ? suggestListingRate(draft, inventory) : null
-  const description = mode === 'copy'
-  return <section className="rounded-xl border border-forest/20 bg-mosswash p-4" aria-label={description ? 'AI listing assistant' : 'AI rental pricing assistant'}>
-    <div className="flex flex-wrap items-center gap-2"><Sparkles size={18} className="text-forest"/><h3 className={labelClass}>{description ? 'AI listing assistant' : 'AI rental pricing assistant'}</h3><Badge>Simulated</Badge></div>
-    <p className={`mt-1 ${muted}`}>{description ? 'Preview a description based only on details you’ve entered. Review it before adding it to your draft.' : 'Estimate a daily rate using comparable paid listings in BookLoop’s demo inventory.'}</p>
-    <Action className="mt-2" variant="secondary" aria-expanded={open} onClick={() => { setOpen(!open); setApplied('') }}>{open ? 'Hide suggestion' : description ? 'Preview description' : 'Suggest daily rate'}</Action>
-    {open && <div className="mt-3 rounded-lg border border-rule bg-white p-3">
-      {description ? copy ? <><p className={`${muted} whitespace-pre-line [overflow-wrap:anywhere]`}>{copy}</p><Action className="mt-2" onClick={() => { apply(copy); setApplied('Suggested description added to your draft.') }}>Use description</Action></> :
-        <p className={muted}>Enter a title and author to preview a description.</p> :
-        rate ? <><p className="font-editorial text-2xl font-semibold text-forest">{money(toPaise(rate.rupees))} / day</p><p className={`mt-1 ${muted}`}>Rounded median of {rate.count} paid {rate.count === 1 ? 'listing' : 'listings'} ({rate.basis}; {money(rate.low)}–{money(rate.high)} per day). This is an inventory estimate, not a market valuation. Deposits and platform fees are separate.</p>
-          {draft.free ? <p className={`mt-2 ${muted}`}>Turn off free lending before applying a paid rate.</p> : <Action className="mt-2" onClick={() => { apply(String(rate.rupees)); setApplied('Suggested rate added. The earnings estimate has been updated.') }}>Use daily rate</Action>}</> :
-          <p className={muted}>There are no comparable paid listings by title/ISBN or by category and city. Set your rate manually or choose free lending.</p>}
-      {applied && <p role="status" className={`mt-2 ${labelClass}`}>{applied}</p>}
-    </div>}
+function ListingAssistant({ draft, subject }: { draft: WizardDraft; subject: string }) {
+  const advice = useAiAction<Price>()
+  return <section className="rounded-xl border border-forest/20 bg-mosswash p-4" aria-label="AI rental pricing assistant">
+    <div className="flex flex-wrap items-center gap-2"><Sparkles size={18} className="text-forest"/><h3 className={labelClass}>AI rental pricing assistant</h3><Badge>Advisory</Badge></div>
+    <p className={`mt-1 ${muted}`}>Check observed prices for comparable copies. Your daily rate stays editable.</p>
+    {advice.busy ? <Action variant="quiet" onClick={advice.stop}>Stop analysis</Action> :
+      <Action className="mt-2" variant="secondary" disabled={!draft.category || !draft.city} onClick={() => void advice.run(signal => aiApi(subject).price({
+        title: draft.title || undefined, author: draft.author || undefined, isbn: draft.isbn || undefined,
+        category: draft.category, city: draft.city, condition: draft.grade || undefined, days: Number(draft.min) || 1,
+      }, signal))}>Check comparable rates</Action>}
+    {advice.error && <p role="alert" className={muted}>{advice.error}</p>}
+    {advice.result?.status === 'insufficient' && <p className={muted} role="status">Insufficient comparable inventory for this duration.</p>}
+    {advice.result?.status === 'observed' && <div role="status" className="mt-3 rounded-lg border border-rule bg-white p-3"><p className={labelClass}>{money(advice.result.lowPaise)}–{money(advice.result.highPaise)} per day</p>
+      <p className={muted}>{advice.result.count} comparable copies. {advice.result.explanation}</p></div>}
   </section>
 }
 
-export default function ListingForm({ profile, email, lenderBps, inventory, onPublish }: { profile: ReaderProfile; email: string; lenderBps: number; inventory: readonly Book[]; onPublish: (book: ListingDraft, status: 'available' | 'draft', photos: WizardDraft['photos']) => Promise<void> }) {
+export default function ListingForm({ profile, email, lenderBps, onPublish }: { profile: ReaderProfile; email: string; lenderBps: number; onPublish: (book: ListingDraft, status: 'available' | 'draft', photos: WizardDraft['photos']) => Promise<void> }) {
   const [initial] = useState(() => loadDraft(email, profile))
   const [draft, setDraft] = useState(initial.draft)
   const [step, setStep] = useState(initial.step)
   const [furthest, setFurthest] = useState(initial.step)
   const [query, setQuery] = useState('')
   const [matches, setMatches] = useState<BookSuggestion[]>([])
+  const cover = useAiAction<{ metadata: Metadata }>()
+  const [appliedAI, setAppliedAI] = useState(false)
   const [candidate, setCandidate] = useState<BookSuggestion | null>(null)
   const [searchNote, setSearchNote] = useState('')
   const [work, setWork] = useState('')
@@ -171,14 +170,39 @@ export default function ListingForm({ profile, email, lenderBps, inventory, onPu
     const results = await find(term)
     if (mounted.current) { setMatches(results); setSearchNote(results.length ? 'Choose a match to preview its metadata.' : 'No catalog match. Try a different search or enter the details manually.') }
   })
-  const extract = () => void operate('Checking cover…', async () => {
-    const front = draft.photos.front
-    if (!front) return
-    setCandidate(null); setMatches([])
-    const hint = query.trim() || front.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').replace(/\b(front|cover|final)\b/gi, '').trim()
-    const result = hint ? (await find(hint))[0] ?? null : null
-    if (mounted.current) { setCandidate(result); setSearchNote(result ? 'Simulated match. Review these details before applying them.' : 'No simulated match. Try entering the title in the search field, or use manual entry.') }
-  })
+  const extract = () => {
+    setAppliedAI(false)
+    const photos = Object.fromEntries((['front', 'spine', 'back'] as const).flatMap(slot => draft.photos[slot] ? [[slot, draft.photos[slot]]] : []))
+    void cover.run(signal => aiApi(email).listing(photos, signal))
+  }
+  const applyCover = () => {
+    const suggestions = cover.result?.metadata
+    if (!suggestions) return
+    setConfirmed(false)
+    setDraft(current => {
+      const next = { ...current }
+      const caps = { title: 120, author: 240, isbn: 24, language: 40, publisher: 90, edition: 60, description: 1200 }
+      for (const key of Object.keys(caps) as (keyof typeof caps)[]) {
+        if (!next[key].trim() && suggestions[key].value) next[key] = suggestions[key].value!.slice(0, caps[key])
+      }
+      const genre = categories.slice(1).find(category => category.toLowerCase() === suggestions.genre.value?.toLowerCase())
+      if (!next.category && genre) next.category = genre
+      if (!next.conditionNotes.trim() && suggestions.condition.value) next.conditionNotes = suggestions.condition.value
+      return next
+    })
+    setAppliedAI(true)
+  }
+  const coverPanel = <div className="rounded-lg border border-rule bg-paper p-3 sm:p-4">
+    <div className="mb-3 flex flex-wrap items-center gap-2"><Sparkles size={18} className="text-forest"/><p className={labelClass}>Cover-assisted identification</p><Badge>AI advisory</Badge></div>
+    <p className={muted}>Analyze your cover, spine, and back photos. Only add photos you want processed by AI, and check each suggestion before applying it.</p>
+    {cover.busy ? <Action variant="quiet" onClick={cover.stop}>Stop analysis</Action> :
+      <Action variant="secondary" className="mt-2" disabled={!(draft.photos.front || draft.photos.spine || draft.photos.back)} onClick={extract}>Analyze photos</Action>}
+    {cover.error && <p className={muted} role="alert">{cover.error}</p>}
+    {cover.result && <div className="mt-2 space-y-2"><dl className="space-y-1 text-sm">{Object.entries(cover.result.metadata).map(([key, suggestion]) =>
+      <div key={key} className="flex flex-wrap gap-2"><dt className="font-semibold capitalize">{key}</dt><dd>{suggestion.value ?? 'Unknown'} · {suggestion.confidence}</dd></div>)}</dl>
+      <Action variant="secondary" disabled={appliedAI} onClick={applyCover}>{appliedAI ? 'Suggestions added to empty fields' : 'Apply to empty fields'}</Action></div>}
+  </div>
+
   const input = (key: keyof WizardDraft, name: string, attrs: { type?: string; min?: number; max?: number; maxLength?: number; placeholder?: string; disabled?: boolean } = {}) => <Field id={`wizard-${key}`} label={name} value={String(draft[key])} onChange={event => set(key, event.target.value)} {...attrs}/>
   const select = <K extends keyof WizardDraft>(key: K, name: string, options: readonly string[]) => <label className={`block ${labelClass}`}>{name}<select id={`wizard-${key}`} value={String(draft[key])} className={`${fieldClass} mt-1.5`} onChange={event => set(key, event.target.value as WizardDraft[K])}>{options.map(option => <option key={option} value={option}>{option || (key === 'binding' ? 'Not provided' : 'Choose a category')}</option>)}</select></label>
   const area = (key: 'description' | 'conditionNotes', name: string, placeholder: string) => <label className={`block ${labelClass}`}>{name}<textarea className={`${fieldClass} mt-1.5 block py-2.5`} rows={3} maxLength={1200} value={draft[key]} placeholder={placeholder} onChange={event => set(key, event.target.value)}/></label>
@@ -240,16 +264,16 @@ export default function ListingForm({ profile, email, lenderBps, inventory, onPu
             <div className="flex flex-wrap items-end gap-2"><Field className="min-w-0 flex-1" id="wizard-lookup" label="ISBN, book title or author" placeholder="e.g. The Psychology of Money" value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); search() } }}/><Action variant="secondary" disabled={Boolean(work)} onClick={search}><Search size={17}/> Search</Action></div>
             {searchNote && <p role="status" className={muted}>{searchNote}</p>}
             {matches.length > 0 && <ul className="divide-y divide-rule rounded-lg border border-rule">{matches.map(item => <li key={item.title + item.author}><Action variant="quiet" className="w-full justify-between text-left" onClick={() => setCandidate(item)}><span>{item.title} <span className="font-normal text-muted">· {item.author}</span></span><ArrowRight size={16} className="shrink-0"/></Action></li>)}</ul>}
-            <div className="rounded-lg border border-rule bg-paper p-3 sm:p-4"><div className="mb-3 flex flex-wrap items-center gap-2"><Sparkles size={18} className="text-forest"/><p className={labelClass}>Try cover-assisted identification</p><Badge>Simulation</Badge></div>{photo('front', 'Front cover')}<p className={`mt-2 ${muted}`}>The demo looks for a catalog match using the filename or search hint. It does not read text from the photo.</p><Action variant="secondary" className="mt-2" disabled={!draft.photos.front || Boolean(work)} onClick={extract}><Sparkles size={16}/> Simulate extraction</Action></div>
+            {photo('front', 'Front cover')}{coverPanel}
             {candidate && <div className="rounded-lg border border-forest/20 bg-mosswash p-3"><p className={labelClass}>Metadata preview</p><p className="mt-1 font-editorial text-xl font-semibold text-forest">{candidate.title}</p>{candidate.subtitle && <p className={muted}>{candidate.subtitle}</p>}<p className={muted}>{[candidate.author, candidate.isbn && `ISBN ${candidate.isbn}`, candidate.publisher, candidate.year, candidate.edition, candidate.language, candidate.category, candidate.binding, candidate.pages && `${candidate.pages} pages`].filter(Boolean).join(' · ')}</p><p className={`mt-1 ${muted}`}>{candidate.description}</p><Action className="mt-2" onClick={() => { setConfirmed(false); setDraft(current => ({ ...current, ...candidate, language: candidate.language || current.language })); setCandidate(null); setSearchNote('Metadata applied. Correct any details below or in the next step.'); setFailure('') }}>Use these details</Action></div>}
             <div className="border-t border-rule pt-4"><p className="mb-3 font-editorial text-xl font-semibold text-forest">Enter or correct details manually</p><div className={fields}>{input('title', 'Book title', { maxLength: 120 })}{input('author', 'Author', { maxLength: 100 })}{input('isbn', 'ISBN (optional)', { maxLength: 24 })}</div></div>
           </>}
           {step === 1 && <><div className={fields}>{input('title', 'Book title', { maxLength: 120 })}{input('subtitle', 'Subtitle (optional)', { maxLength: 120 })}{input('author', 'Authors (separate with ;)', { maxLength: 240 })}{input('isbn', 'ISBN (optional)', { maxLength: 24 })}{input('publisher', 'Publisher (optional)', { maxLength: 90 })}{input('edition', 'Edition (optional)', { maxLength: 60 })}{input('year', 'Publication year (optional)', { type: 'number', min: 1000 })}{input('language', 'Language (optional)', { maxLength: 40 })}{select('category', 'Category', ['', ...categories.slice(1)])}{input('pages', 'Page count (optional)', { type: 'number', min: 1 })}{select('binding', 'Binding', ['', 'Paperback', 'Hardcover'])}{input('dimensions', 'Height × width × depth (optional)', { placeholder: 'e.g. 20 × 13 × 2 cm', maxLength: 65 })}</div>{area('description', 'Book description', 'What is this book about?')}</>}
           {step === 2 && <><fieldset><legend className={`mb-2 ${labelClass}`}>Condition grade</legend><div className={fields}>{gradeOptions.map(([grade, desc]) => <label className={`flex min-h-16 cursor-pointer items-start gap-2 rounded-lg border p-3 ${draft.grade === grade ? 'border-forest bg-mosswash' : 'border-rule'}`} key={grade}><input className="mt-1 size-4 shrink-0 accent-forest" type="radio" name="grade" checked={draft.grade === grade} onChange={() => set('grade', grade)}/><span className={labelClass}>{grade}<span className={`block font-normal ${muted}`}>{desc}</span></span></label>)}</div></fieldset><fieldset><legend className={`mb-2 ${labelClass}`}>Mark any defects that apply</legend><div className={fields}>{conditionFlags.map(([key, name]) => <div key={key}>{toggle(key, name)}</div>)}</div></fieldset>{input('other', 'Other defects (optional)', { maxLength: 180 })}{area('conditionNotes', 'Detailed condition description', 'e.g. Corners are worn; two chapters have pencil notes.')}</>}
-          {step === 3 && <><p className={muted}>Photos are optional. Saving to your account uploads them privately. Choose originals under 8 MB.</p><div className={fields}>{photoSlots.map(([key, name]) => photo(key, name))}</div><label className={`block ${labelClass}`}>Model thickness · {Math.round(draft.thickness * 100)}%<input type="range" min=".65" max="1.5" step=".05" value={draft.thickness} className="block h-11 w-full accent-forest" onChange={event => set('thickness', Number(event.target.value))}/></label>{preview()}</>}
+          {step === 3 && <><p className={muted}>Photos are optional. Saving to your account uploads them privately. Choose originals under 8 MB.</p><div className={fields}>{photoSlots.map(([key, name]) => photo(key, name))}</div>{coverPanel}<label className={`block ${labelClass}`}>Model thickness · {Math.round(draft.thickness * 100)}%<input type="range" min=".65" max="1.5" step=".05" value={draft.thickness} className="block h-11 w-full accent-forest" onChange={event => set('thickness', Number(event.target.value))}/></label>{preview()}</>}
           {step === 4 && <>{toggle('free', 'Offer free lending') }<div className={fields}>{input('value', 'Original book value (₹, optional)', { type: 'number', min: 0 })}{input('rate', 'Daily rental rate (₹)', { type: 'number', min: 1, disabled: draft.free })}{input('deposit', 'Refundable deposit (₹)', { type: 'number', min: 0 })}{input('late', 'Late fee per day (₹)', { type: 'number', min: 0 })}{input('min', 'Minimum duration (days)', { type: 'number', min: 1, max: 60 })}{input('max', 'Maximum duration (days)', { type: 'number', min: 1, max: 60 })}{select('extension', 'Extension policy', ['By request before the return date', 'Extensions not offered'])}{select('cancellation', 'Cancellation policy', ['Free cancellation before handover', 'Free cancellation up to 24 hours before handover'])}</div>{earnings}</>}
-          {step === 1 && <ListingAssistant key="copy" mode="copy" draft={draft} inventory={inventory} apply={value => set('description', value)}/>}
-          {step === 4 && <ListingAssistant key="rate" mode="rate" draft={draft} inventory={inventory} apply={value => set('rate', value)}/>}
+          {step === 1 && <ModerationAdvice subject={email} surface="listing" text={draft.description}/>}
+          {step === 4 && <ListingAssistant draft={draft} subject={email}/>}
           {step === 5 && <><div className={fields}>{input('city', 'City', { maxLength: 70 })}{input('campus', 'Campus (optional)', { maxLength: 100 })}{input('pickup', 'Approximate pickup location', { placeholder: 'e.g. Library main entrance', maxLength: 120 })}{select('handover', 'Handover preference', ['Meet at a public pickup point', 'Campus library handover', 'Arrange handover by chat'])}</div><BlockCalendar today={today} dates={draft.blocked} toggle={day => set('blocked', draft.blocked.includes(day) ? draft.blocked.filter(item => item !== day) : [...draft.blocked, day])}/>{toggle('delivery', 'Offer local delivery')}{draft.delivery && <div className={fields}>{input('deliveryArea', 'Delivery area', { maxLength: 100 })}{input('deliveryFee', 'Delivery fee (₹)', { type: 'number', min: 0 })}</div>}</>}
           {step === 6 && <>
             <ReviewBlock title="Book information" edit={() => move(1)}><p className="font-editorial text-2xl font-semibold text-forest">{draft.title}</p>{draft.subtitle && <p>{draft.subtitle}</p>}<p>By {draft.author} · {draft.language} · {draft.category}</p><p>{[draft.isbn && `ISBN ${draft.isbn}`, draft.publisher, draft.edition, draft.year, draft.binding, draft.pages && `${draft.pages} pages`, draft.dimensions].filter(Boolean).join(' · ')}</p><p className="mt-2 whitespace-pre-line break-words">{draft.description}</p></ReviewBlock>

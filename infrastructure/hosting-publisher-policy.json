@@ -1,0 +1,33 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadBookMateStackOutputs",
+      "Effect": "Allow",
+      "Action": "cloudformation:DescribeStacks",
+      "Resource": [
+        "arn:aws:cloudformation:ap-south-1:111122223333:stack/bookmate-dev/*",
+        "arn:aws:cloudformation:ap-south-1:111122223333:stack/bookmate-web/*"
+      ]
+    },
+    {
+      "Sid": "ListFrontendAssetKeys",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::replace-with-bookmate-web-bucket",
+      "Condition": { "StringLike": { "s3:prefix": ["assets/", "assets/*"] } }
+    },
+    {
+      "Sid": "WriteFrontendObjects",
+      "Effect": "Allow",
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::replace-with-bookmate-web-bucket/*"
+    },
+    {
+      "Sid": "RefreshBookMateShell",
+      "Effect": "Allow",
+      "Action": ["cloudfront:CreateInvalidation", "cloudfront:GetInvalidation"],
+      "Resource": "arn:aws:cloudfront::111122223333:distribution/EXAMPLEID"
+    }
+  ]
+}

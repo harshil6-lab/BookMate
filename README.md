@@ -1,150 +1,156 @@
+<img src="public/brand/bookmate.svg" alt="BookMate" width="234" height="48">
+
 # BookMate
 
-BookMate is a book rental marketplace with Cognito authentication, DynamoDB-backed marketplace and rental data, and private S3 photographs. Rental payments, refunds, settlements, payouts and memberships simulate financial activity. Messaging, community moderation and account verification retain their existing demo behavior.
+BookMate is a peer-to-peer marketplace for borrowing and lending physical books. Readers can inspect a copy, agree on pickup, follow the rental through return, and discuss books in the same app.
 
-## Local verification
+[Open the live demo](https://d1lgxn99okjsj5.cloudfront.net) · [Five-minute walkthrough](DEMO.md#five-minute-walkthrough) · [Verified results](IMPLEMENTATION_STATUS.md#phase-62-submission-verification)
 
-Use Node.js 22.12 or newer within the Node 22 line, pnpm 10.34.3, npm, and AWS SAM CLI. Run from the BookMate repository root.
+**Hackathon demo.** Checkout, deposits, refunds, settlements, payouts, and paid memberships are sandbox simulations. The app collects no payment credentials and moves no money.
 
-```powershell
-node --version
-pnpm --version
-pnpm install --frozen-lockfile
-pnpm typecheck
-pnpm test
-pnpm test:auth
-pnpm build
-npm --prefix backend ci
-npm --prefix backend run typecheck
-npm --prefix backend test
-sam validate --lint --region ap-south-1 --template-file infrastructure/template.yaml
-$env:Path = "$(Join-Path (Get-Location) 'backend/node_modules/.bin');$env:Path"
-sam build --template-file infrastructure/template.yaml
+## Problem and approach
+
+Readers often buy a copy they plan to use briefly, while nearby copies sit on shelves. Informal lending makes it hard to check a book’s condition, coordinate pickup, or keep track of returns. BookMate gives both participants a shared record of availability, condition, charges, and handover, with private messaging for coordination.
+
+- **Marketplace and 3D inspection** — Filter physical copies, review condition photographs and rental terms, and rotate a book preview.
+- **Rental workflow** — Reserve dates, check out in the sandbox, verify handover with an expiring QR code or PIN, inspect returns, and record refunds and reviews.
+- **Reading community** — Browse posts, join clubs and challenges, RSVP to events, and chat with other readers.
+- **Administration** — Review reports and disputes, inspect rental and sandbox finance records, and track operational jobs and audit history.
+
+## AWS architecture
+
+```mermaid
+flowchart LR
+    Reader["Reader or administrator"] -->|HTTPS| CDN["CloudFront"]
+    CDN -->|Signed origin requests| Web["Private S3 frontend bucket"]
+    Reader -->|Sign-in and token refresh| Auth["Amazon Cognito"]
+    Reader -->|Public or JWT-protected routes| HTTP["API Gateway HTTP API"]
+    Reader -->|Single-use ticket| WS["API Gateway WebSocket API"]
+    Reader -->|Presigned upload or download| Photos["Private S3 media bucket"]
+
+    HTTP --> Services["Node.js Lambdas<br/>Marketplace, rentals, realtime, community, admin"]
+    HTTP --> AI["AI Lambda"]
+    Auth --> Signup["Registration policy Lambda"]
+    WS --> Socket["Authorizer and connection Lambdas"]
+    Services --> DB["DynamoDB on-demand tables"]
+    Signup --> DB
+    Socket --> DB
+    Services --> Photos
+    AI --> DB
+    AI --> Photos
+    AI --> Converse["Amazon Bedrock Converse"]
+    Schedules["EventBridge schedules"] --> Services
+    DB --> Streams["DynamoDB Streams"]
+    Streams --> Workers["Notification and analytics Lambdas"]
+    Workers --> WS
+    Workers --> Failures["SQS failure queue"]
+    Services --> Watch["CloudWatch logs and alarms"]
+    Workers --> Watch
+    AI --> Watch
 ```
 
-Run `pnpm dev` for the frontend on port 8443 by default. SAM's native esbuild build works without Docker. With Docker running, use `sam local start-api --template .aws-sam/build/template.yaml` and `Invoke-RestMethod http://127.0.0.1:3000/health` for a local HTTP smoke test.
+**Stack.** React 19, TypeScript, Vite, Tailwind CSS, Three.js, and Amplify Auth in the browser. Node.js 22, AWS SDK for JavaScript v3, AWS SAM, and CloudFormation on AWS. GitHub Actions runs repository checks. Hosting and backend use separate stacks, `bookmate-web` and `bookmate-dev`, in `ap-south-1`. [Architecture details](ARCHITECTURE.md)
 
-### DynamoDB Local integration tests
+## Amazon Bedrock
 
-Download and extract [DynamoDB Local](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/DynamoDBLocal.DownloadingAndRunning.html). Run Java from the extracted directory in a separate terminal.
+The AI Concierge converts a reader’s request into catalog filters and explains matching copies. The backend supplies the candidates, rechecks availability, and calculates quotes from stored rates. Vision-assisted workflows suggest listing metadata from approved cover photos and summarize condition evidence. Bedrock output is advisory. Readers confirm listing edits, and authorized staff make moderation decisions.
 
-```powershell
-java "-Djava.library.path=./DynamoDBLocal_lib" -jar DynamoDBLocal.jar -inMemory -sharedDb -port 8017 -disableTelemetry
-```
+The SAM defaults are the APAC Nova Micro text profile and Nova Lite vision profile. Model access, destination ARNs, and quotas depend on the deployed configuration. Verify the target account before changing profiles. [Model configuration and preflight](DEPLOYMENT.md#bedrock-model-preflight) · [AI API routes](API_CONTRACTS.md#bedrock-ai-routes)
 
-From the repository root, run the rental integration suite. The test client only uses loopback, creates uniquely named in-memory tables, and removes them when the suite ends.
+## Rental lifecycle and business model
 
-```powershell
-$env:DYNAMODB_LOCAL_PORT = '8017'
-npm --prefix backend run test:integration
-```
+A borrower requests a copy, the lender accepts and reserves dates, and the borrower completes sandbox checkout. The lender verifies pickup using a single-use code. Both participants can review return condition, any dispute, the refund and settlement, and their reviews.
 
-## Cognito frontend configuration
+| Plan | Simulated price | Fee model |
+| --- | ---: | --- |
+| Free | ₹0 | 5% borrower service fee and 10% lender commission |
+| Reader Plus | ₹49/month | 2% borrower service fee |
+| Lender Pro | ₹99/month | 5% lender commission |
 
-Copy `.env.example` to `.env.local`. Set the following public values from the updated stack outputs and restart Vite.
+The two paid plans apply to their respective sides of a rental. Quotes and ledger amounts use integer paise. Refundable deposits are accounted for separately from fees. [Rental and finance contract](API_CONTRACTS.md#rental-and-sandbox-finance-routes)
 
-| Variable | CloudFormation output |
+## Security and scale
+
+- Cognito verifies identity. Backend route, role, and ownership checks protect private activity. Exact origin allowlists cover HTTP CORS, media uploads, and WebSocket connection tickets.
+- CloudFront serves the site over HTTPS from a private S3 origin. The separate media bucket uses scoped upload policies and short-lived signed reads.
+- DynamoDB on-demand tables, indexed pagination, conditional reservations, and idempotent writes support changing traffic and retries. Outbox streams and an SQS failure queue support notification recovery.
+- Route-level code splitting, on-demand Three.js loading, and immutable hashed assets limit initial downloads. AI quotas and bounded queries limit per-request work. [Security](SECURITY.md) · [Persistence](DATABASE.md) · [Performance](PERFORMANCE.md)
+
+## Verification
+
+| Scope | Result |
 | --- | --- |
-| `VITE_API_BASE_URL` | `ApiBaseUrl`, including `/dev` for the existing stack |
+| Local application tests | 120 passed across 40 frontend, 35 backend unit, and 45 DynamoDB Local integration tests |
+| Local tooling checks | Six demo and hosting tests, PowerShell deployment checks, and SAM CORS transformation test passed |
+| Build and validation | Frontend and backend typechecks, production build, and SAM lint for both templates passed. Frontend and backend dependency audits reported zero advisories |
+| Deployed public demo | Previously verified HTTPS, shell and asset caching, approved-origin CORS, health and catalog reads, and denial of anonymous access to `/me`. Edge checked seven routes at 390, 768, and 1280 px |
+| Authenticated feature coverage | Rental, Cognito, realtime, Bedrock UI, community, and Admin workflows were exercised with local fixtures. Authenticated acceptance against the deployed services remains pending |
+
+The Phase 4 comparison used Vite build artifacts from before and after route splitting. These measurements are bundle sizes, with no page-load or production latency claim.
+
+| Artifact | Before | After |
+| --- | ---: | ---: |
+| Main JS entry, raw | 835.50 kB | 432.21 kB |
+| Main JS entry, gzip | 243.27 kB | 135.63 kB |
+| Deferred Three.js, raw total | 539.84 kB | 541.57 kB |
+| Vite chunk warnings | 2 | 0 |
+
+[Measurement details](PERFORMANCE.md#measured-vite-production-build) · [Acceptance evidence](DEMO.md#verified-readiness)
+
+## Run locally
+
+Install Node.js 22.12 or later within Node 22 and pnpm 10.34.3. The backend uses npm with its own lockfile. SAM CLI is required for infrastructure verification. Use Java or Docker for DynamoDB Local.
+
+```powershell
+pnpm install --frozen-lockfile
+npm --prefix backend ci
+Copy-Item .env.example .env.local
+pnpm dev
+```
+
+Vite uses port 8443 by default. Set the five public values in `.env.local` to use an approved backend stack. Keep AWS credentials in the approved credential provider.
+
+| Vite variable | CloudFormation output |
+| --- | --- |
+| `VITE_API_BASE_URL` | `ApiBaseUrl` |
+| `VITE_WS_URL` | `WebSocketUrl` |
 | `VITE_AWS_REGION` | `AwsRegion` |
 | `VITE_COGNITO_USER_POOL_ID` | `CognitoUserPoolId` |
 | `VITE_COGNITO_CLIENT_ID` | `CognitoClientId` |
 
-Register with a reachable email address and verify the code before signing in. Amplify Auth uses tab-scoped session storage, which survives a page refresh. Profile fields persist in DynamoDB under the Cognito subject. Complete onboarding again if your previous profile existed only in this browser. The updated rental screens require the Phase 3.6 API. The frontend uses the same four public variables.
-
-SAM supplies table and bucket configuration to Lambda. The `AllowedOrigins` parameter configures API Gateway and S3 CORS. Set it to the exact browser origins that will use the API and image bucket.
-
-### Optional development inventory
-
-Run `npm --prefix backend run seed:marketplace` to preview three sample titles without contacting AWS. After deployment, an authorized operator may set `USERS_TABLE`, `BOOKS_TABLE`, `LISTINGS_TABLE` and `WISHLISTS_TABLE` from the corresponding stack outputs, set `BOOKMATE_SEED_OWNER` to a verified reader’s Cognito subject, and select the approved AWS profile and region. Run `npm --prefix backend run seed:marketplace -- --apply` to add private sample drafts. Conditional writes skip existing records, and the script leaves the samples unpublished. Review the copy details and add an approximate public pickup location before publishing.
-
-## Windows tools
-
-If pnpm is absent and Node's Corepack is available, run `corepack pnpm@10.34.3 --version` and replace `pnpm` in the commands above with `corepack pnpm@10.34.3`. The following commands install missing Windows tools on an x64 machine. Reopen PowerShell after installation.
-
 ```powershell
-winget install --exact --id OpenJS.NodeJS.22
-msiexec.exe /i https://awscli.amazonaws.com/AWSCLIV2-User.msi
-$samInstaller = Join-Path $env:TEMP 'AWS_SAM_CLI_64_PY3.msi'
-Invoke-WebRequest 'https://github.com/aws/aws-sam-cli/releases/latest/download/AWS_SAM_CLI_64_PY3.msi' -OutFile $samInstaller
-Start-Process msiexec.exe -Wait -ArgumentList '/i', ('"{0}"' -f $samInstaller)
+pnpm typecheck
+pnpm test
+pnpm test:auth
+pnpm test:realtime
+pnpm build
+npm --prefix backend run typecheck
+npm --prefix backend test
+node --test scripts/test-hosting.mjs scripts/test-demo.mjs
 ```
 
-If Corepack is unavailable, install the pinned pnpm with `npm install --global pnpm@10.34.3`.
+Start DynamoDB Local on loopback port 8017, then run `$env:DYNAMODB_LOCAL_PORT = '8017'` and `npm --prefix backend run test:integration`. The suite creates isolated in-memory tables. The deployment runbook includes the DynamoDB Local, SAM, and dependency-audit commands. [Local verification runbook](DEPLOYMENT.md#local-verification)
 
-For optional Docker-based API emulation, install Docker Desktop from an administrator PowerShell. The x64 installer below uses the WSL 2 backend. Review the system requirements and license before installing.
+## AWS deployment
 
-```powershell
-wsl --install
-$dockerInstaller = Join-Path $env:TEMP 'Docker Desktop Installer.exe'
-Invoke-WebRequest 'https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe' -OutFile $dockerInstaller
-Start-Process -FilePath $dockerInstaller -Wait -ArgumentList 'install', '--backend=wsl-2'
-```
+Use the approved `bookmate` profile in `ap-south-1`. Review the backend SAM change set before execution. For the static frontend, validate `infrastructure/hosting.yaml`, review the hosting and exact-origin backend change sets separately, then run the release script to build and upload the site. It publishes the shell last, waits for CloudFront invalidation, and runs health and CORS checks. [Backend stack update](DEPLOYMENT.md#existing-stack-update-after-approval) · [Frontend release and rollback](DEPLOYMENT.md#phase-50-public-frontend-release)
 
-[AWS CLI installation](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) · [SAM CLI installation](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html) · [Docker Desktop for Windows](https://docs.docker.com/desktop/setup/install/windows-install/)
+## Repository structure
 
-## AWS profile and configuration
+| Path | Purpose |
+| --- | --- |
+| `src/` | React workspaces, shared UI, and API clients |
+| `backend/src/` | Lambda handlers, service logic, and storage adapters |
+| `tests/`, `backend/tests/` | Frontend, backend, and DynamoDB Local tests |
+| `infrastructure/` | SAM backend and CloudFront/S3 hosting templates |
+| `public/brand/` | BookMate wordmarks, marks, and share artwork |
+| `scripts/`, `.github/workflows/` | Deployment, demo verification, and CI |
 
-Use your organization's approved temporary credentials. If it uses IAM Identity Center, configure `bookmate` with the organization-provided sign-in details and the approved workload region. Use the installed CLI's full path if PowerShell cannot find `aws`.
+[API contracts](API_CONTRACTS.md) · [Data model](DATABASE.md) · [Deployment](DEPLOYMENT.md) · [Demo runbook](DEMO.md) · [Implementation status](IMPLEMENTATION_STATUS.md)
 
-```powershell
-aws configure sso --profile bookmate
-aws sso login --profile bookmate
-$region = aws configure get region --profile bookmate
-if (-not $region) { throw 'Set the approved workload region on the bookmate profile.' }
-aws sts get-caller-identity --profile bookmate --region $region
-aws bedrock list-foundation-models --profile bookmate --region $region
-aws bedrock list-inference-profiles --profile bookmate --region $region
-```
+## Limitations and roadmap
 
-To inspect a specific model's regional, entitlement, and authorization status, use `aws bedrock get-foundation-model-availability --model-id <model-id> --profile bookmate --region $region`. Discovery does not invoke a model. [IAM Identity Center CLI configuration](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sso.html) · [Bedrock model access](https://docs.aws.amazon.com/bedrock/latest/userguide/model-access.html)
-
-| Setting | Default | Purpose |
-| --- | --- | --- |
-| SAM `StageName` | `dev` | API stage and resource name suffix |
-| SAM `AllowedOrigins` | `http://localhost:8443,http://127.0.0.1:8443` | Exact browser origins for API Gateway CORS and Lambda's `ALLOWED_ORIGINS` |
-| SAM `LogRetentionDays` | `7` | Retention for API access and Lambda logs |
-
-`.env.example` shows the Lambda variable. SAM injects it from template parameters and does not automatically load dotenv files. Use canonical origins with scheme, host, and optional non-default port. Keep AWS credentials in the approved AWS credential provider.
-
-## Rental and sandbox finance workflow
-
-Use two separately verified readers to request and approve an available copy. The borrower completes sandbox checkout. The lender records the before-handover checklist and schedules pickup. On pickup day, the borrower can generate the QR and six-digit verification code. The lender records the return inspection. A deposit refund can be recorded after borrower confirmation or 24 hours, subject to an open dispute. Disputes are reviewed under **Admin → Disputes** by an authorized Cognito Admin who did not participate in the rental.
-
-Reader Plus and Lender Pro activate, renew, and cancel independently. Cancellation keeps benefits through the paid term. Expiry takes effect on the recorded end date in India. Renewals are explicit sandbox actions. Billing and earnings use recorded activity and itemized sandbox invoices. A payout request reserves settled proceeds. An authorized Admin can record completion through the finance API. See the [rental and finance API contract](API_CONTRACTS.md#rental-and-sandbox-finance-routes).
-
-## Deployment after approval
-
-Confirm the target account and region. The deployment principal needs permissions for CloudFormation, artifact uploads to S3, the template resources, and passing the Lambda role. Initial SAM artifact setup can create or reuse its managed S3 bucket. Use one BookMate stack per stage in each account and region, since resource names include the stage.
-
-Run from the repository root after approval. Set `$origins` to the exact frontend origins for that environment. Review the change set before accepting it.
-
-```powershell
-$region = 'ap-south-1'
-$origins = 'http://localhost:8443,http://127.0.0.1:8443'
-aws sts get-caller-identity --profile bookmate --region $region
-if ($LASTEXITCODE) { throw 'AWS identity check failed.' }
-npm --prefix backend ci
-if ($LASTEXITCODE) { throw 'Backend dependency installation failed.' }
-$env:Path = "$(Join-Path (Get-Location) 'backend/node_modules/.bin');$env:Path"
-sam validate --lint --region $region --template-file infrastructure/template.yaml
-if ($LASTEXITCODE) { throw 'SAM validation failed.' }
-sam build --template-file infrastructure/template.yaml
-if ($LASTEXITCODE) { throw 'SAM build failed.' }
-sam deploy --template-file .aws-sam/build/template.yaml --stack-name bookmate-dev --profile bookmate --region $region --resolve-s3 --capabilities CAPABILITY_IAM --confirm-changeset --parameter-overrides "StageName=dev" "AllowedOrigins=$origins" "LogRetentionDays=7"
-if ($LASTEXITCODE) { throw 'SAM deploy failed.' }
-$healthUrl = aws cloudformation describe-stacks --stack-name bookmate-dev --profile bookmate --region $region --query "Stacks[0].Outputs[?OutputKey=='HealthUrl'].OutputValue | [0]" --output text
-Invoke-RestMethod -Uri $healthUrl
-aws cloudformation describe-stacks --stack-name bookmate-dev --profile bookmate --region $region --query "Stacks[0].Outputs" --output table
-```
-
-For Phase 3.6, check that the change set preserves the existing API, health Lambda, Cognito pool and client, marketplace tables, and S3 bucket. Expect the rental table, Lambda, function role, log group, protected routes and Lambda invoke permissions, plus a marketplace Lambda and role update. Review the two affected IAM policies and run IAM Access Analyzer validation under the approved profile. Cognito’s default email delivery is suitable for development and subject to service quotas. Use an authorized AWS operator to assign `Admin` to an already verified user. Public registration grants reader capabilities, including borrowing and lending. The optional `Reader` group is available for explicitly managed membership.
-
-```powershell
-$pool = aws cloudformation describe-stacks --stack-name bookmate-dev --region $region --profile bookmate --query "Stacks[0].Outputs[?OutputKey=='CognitoUserPoolId'].OutputValue | [0]" --output text
-aws cognito-idp admin-add-user-to-group --user-pool-id $pool --username '<verified-user-email>' --group-name Admin --region $region --profile bookmate
-```
-
-Sign out and back in after changing group membership to receive a new access token. The Cognito pool is retained and has deletion protection. [Cognito group administration](https://docs.aws.amazon.com/cli/latest/reference/cognito-idp/admin-add-user-to-group.html) · [Amplify session management](https://docs.amplify.aws/javascript/frontend/auth/manage-user-sessions/)
-
-See [architecture](ARCHITECTURE.md), [API contracts](API_CONTRACTS.md), [database scope](DATABASE.md), and [verification status](IMPLEMENTATION_STATUS.md).
+- Complete live authenticated acceptance with approved borrower, lender, and administrator accounts, including Bedrock and private image workflows.
+- Measure deployed latency, model usage, and operating cost under real traffic.
+- Expand full-text catalog search and add reference-aware cleanup of unused media.
+- Production payments would require a payment provider, independent reconciliation, and additional controls. The current version demonstrates the workflow in a sandbox.

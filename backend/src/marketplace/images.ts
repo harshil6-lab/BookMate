@@ -13,7 +13,7 @@ export const maxDimension = 1600
 const types = { 'image/jpeg': 'jpg', 'image/png': 'png' } as const
 export type ImageType = keyof typeof types
 export type UploadTicket = { key: string; url: string; fields: Record<string, string>; expiresIn: number }
-type MediaSlot = ImageSlot | 'before' | 'after' | 'dispute'
+type MediaSlot = ImageSlot | 'before' | 'after' | 'dispute' | 'message' | 'post'
 export interface MediaStore {
   authorize(owner: string, slot: MediaSlot, type: ImageType, size: number): Promise<UploadTicket>
   publish(owner: string, slot: MediaSlot, key: string): Promise<string>
@@ -82,6 +82,10 @@ export function createMediaStore(bucket: string, client = s3): MediaStore {
       }
       return target.key
     },
-    read: key => getSignedUrl(client, new GetObjectCommand({ Bucket: bucket, Key: key }), { expiresIn: 600 }),
+    read(key) {
+      const privateMedia = /^images\/(?:rentals|chat|community)\//.test(key)
+      return getSignedUrl(client, new GetObjectCommand({ Bucket: bucket, Key: key,
+        ...(privateMedia ? { ResponseCacheControl: 'private, no-store' } : {}) }), { expiresIn: privateMedia ? 300 : 600 })
+    },
   }
 }

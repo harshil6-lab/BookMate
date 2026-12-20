@@ -1,13 +1,9 @@
-import type { APIGatewayProxyEventV2 } from 'aws-lambda'
+export { readJsonBody as body } from '../utils/http.ts'
 import { conditionChecks, disputeCategories, disputeStatuses, observations, type Checklist, type ConditionInput } from '../domain/trustModel.ts'
 import { fields, id, invalid, number, text } from '../marketplace/validation.ts'
 import type { FinanceCommand, RentalCommand, RentalIntent } from './service.ts'
 
-export function body(event: APIGatewayProxyEventV2) {
-  if (!event.body || event.isBase64Encoded || Buffer.byteLength(event.body) > 24_000) return invalid('Send a JSON object under 24 KB.')
-  try { return JSON.parse(event.body) as unknown }
-  catch { return invalid('Send valid JSON.') }
-}
+
 export function choose<const T extends string>(value: unknown, choices: readonly T[], field: string): T {
   return choices.find(choice => choice === value) ?? invalid(`Choose a valid ${field}.`)
 }

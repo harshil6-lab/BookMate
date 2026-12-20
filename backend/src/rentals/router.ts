@@ -69,7 +69,11 @@ export function createRentalHandler(service: RentalService, media: MediaStore, e
         })))
         return service.command(principal, key(), rental, parseCommand(body(event), rental), persist)
       }
-      case 'POST /rental-finance/commands': return service.finance(principal, key(), financeCommand(body(event)))
+      case 'POST /rental-finance/commands': {
+        const input = financeCommand(body(event))
+        if (input.kind === 'completePayout') throw forbidden()
+        return service.finance(principal, key(), input)
+      }
       default: throw missing()
     }
   }

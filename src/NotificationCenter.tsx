@@ -8,7 +8,7 @@ import type { Book } from './catalog'
 import { listingPath } from './listingDetails'
 
 const icons = { Messages: MessageCircle, Rentals: Handshake, Payments: CreditCard, Returns: CalendarClock, Extensions: CalendarClock, Availability: BookOpen, Community: Users, Subscriptions: Crown }
-const detail: Record<NoticeCategory, string> = { Messages: 'New private and club messages', Rentals: 'Requests, decisions and handovers', Payments: 'Sandbox payments, refunds and settlements', Returns: 'Due dates and overdue reminders', Extensions: 'Extension requests and decisions', Availability: 'Watched copies becoming bookable', Community: 'Follows, reactions, replies and club updates', Subscriptions: 'Membership previews and plan updates' }
+const detail: Record<NoticeCategory, string> = { Messages: 'New private and club messages', Rentals: 'Requests, decisions and handovers', Payments: 'Sandbox payments, refunds and settlements', Returns: 'Return activity and overdue rentals', Extensions: 'Extension requests and decisions', Availability: 'Watch-list preferences', Community: 'Community preferences', Subscriptions: 'Membership previews and plan updates' }
 export default function NotificationCenter({ notices, prefs, books, send }: { notices: Notice[]; prefs: ContactSettings; books: Book[]; send: (command: ChatCommand) => string | undefined }) {
   const [scope, setScope] = useState<'All' | 'Unread'>('All')
   const [category, setCategory] = useState('All categories')
@@ -19,7 +19,7 @@ export default function NotificationCenter({ notices, prefs, books, send }: { no
   const watched = books.filter(b => prefs.watched.includes(b.id))
   return <div className="mt-5 space-y-4">
     <section className={`${surface} grid items-center gap-3 md:grid-cols-[minmax(0,1fr)_auto]`}>
-      <div className="flex items-center gap-3"><span className="grid size-12 shrink-0 place-items-center rounded-lg bg-mosswash text-forest"><Bell size={22}/></span><div><h2 className={sectionHeading} aria-live="polite">{unread.length} unread {unread.length === 1 ? 'notification' : 'notifications'}</h2><p className={description}>Updates from your BookLoop session. No emails or push alerts are sent.</p></div></div>
+      <div className="flex items-center gap-3"><span className="grid size-12 shrink-0 place-items-center rounded-lg bg-mosswash text-forest"><Bell size={22}/></span><div><h2 className={sectionHeading} aria-live="polite">{unread.length} unread {unread.length === 1 ? 'notification' : 'notifications'}</h2><p className={description}>In-app updates about your conversations, rentals and sandbox account.</p></div></div>
       <div className="flex flex-wrap gap-2"><Action variant="secondary" onClick={() => setPreferences(true)}><SlidersHorizontal size={17}/> Preferences</Action><Action disabled={!unread.length} onClick={() => read(unread.map(n => n.id))}><CheckCheck size={17}/> Mark all as read</Action></div>
     </section>
     <section className={surface}>
@@ -39,7 +39,7 @@ export default function NotificationCenter({ notices, prefs, books, send }: { no
     {preferences && <Dialog title="Notification preferences" onClose={() => setPreferences(false)}>
       <p className={`mb-3 ${description}`}>Choose which categories appear in your notification center and unread badge. Preferences apply to this demo session only.</p>
       <fieldset className="divide-y divide-rule"><legend className="sr-only">In-app notifications</legend>{categories.map(item => <label key={item} className="flex min-h-11 items-center justify-between gap-3 px-1 py-2 text-sm"><span><strong className="block text-forest">{item}</strong><span className={description}>{detail[item]}</span></span><input type="checkbox" className="size-5 shrink-0 accent-forest" checked={!prefs.disabled.includes(item)} onChange={() => send({ action: 'notice.preference', category: item })}/></label>)}</fieldset>
-      <section className="mt-4 border-t border-rule pt-3"><h3 className={sectionHeading}>Watched copies</h3>{watched.length ? <ul className="divide-y divide-rule">{watched.map(book => <li key={book.id} className="flex flex-wrap items-center justify-between gap-2 text-sm"><a className="inline-flex min-h-11 items-center font-semibold text-forest hover:underline" href={`#${listingPath(book)}`}>{book.title}</a><Action variant="quiet" aria-label={`Stop watching ${book.title}`} onClick={() => send({ action: 'availability.watch', id: book.id })}>Stop watching</Action></li>)}</ul> : <p className={description}>Watch a physical copy from its listing to get a demo alert when it can be booked.</p>}</section>
+      <section className="mt-4 border-t border-rule pt-3"><h3 className={sectionHeading}>Watched copies</h3>{watched.length ? <ul className="divide-y divide-rule">{watched.map(book => <li key={book.id} className="flex flex-wrap items-center justify-between gap-2 text-sm"><a className="inline-flex min-h-11 items-center font-semibold text-forest hover:underline" href={`#${listingPath(book)}`}>{book.title}</a><Action variant="quiet" aria-label={`Stop watching ${book.title}`} onClick={() => send({ action: 'availability.watch', id: book.id })}>Stop watching</Action></li>)}</ul> : <p className={description}>Save a physical copy to your watch list from its listing.</p>}</section>
       <Action className="mt-3" onClick={() => setPreferences(false)}>Done</Action>
     </Dialog>}
   </div>

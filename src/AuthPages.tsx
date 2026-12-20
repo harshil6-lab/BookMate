@@ -1,18 +1,19 @@
-import { ArrowLeft, ArrowRight, BookOpen, Eye, EyeOff, LoaderCircle, Mail, Upload } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Eye, EyeOff, LoaderCircle, Mail, Upload } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { emailValid, type ReaderProfile } from './authService'
 import { authService } from './auth/cognito'
 import { strongPassword, type AuthenticatedReader as Reader } from './auth/identity'
 import { categories, cities } from './catalog'
 import { EditorialPhoto } from './Landing'
+import BrandLogo from './BrandLogo'
 import { Action, ActionLink, Field, pageWidth, routeHref, SectionHeading, withNext } from './publicUi'
 import { ErrorState, IconButton } from './ui'
 
-export const authPaths = ['/signin', '/signup', '/forgot-password', '/reset-password', '/verify-email', '/onboarding'] as const
-export type AuthPath = typeof authPaths[number]
+import type { AuthPath } from './routes'
+export { authPaths, type AuthPath } from './routes'
 const content: Record<AuthPath, { title: string; description: string; tag: string }> = {
-  '/signin': { title: 'Welcome back', description: 'Sign in to borrow, lend, and pick up where you left off.', tag: 'Your BookLoop account' },
-  '/signup': { title: 'Start your next chapter', description: 'Create one account to borrow books and lend from your own shelf.', tag: 'Join BookLoop' },
+  '/signin': { title: 'Welcome back', description: 'Sign in to borrow, lend, and pick up where you left off.', tag: 'Your BookMate account' },
+  '/signup': { title: 'Start your next chapter', description: 'Create one account to borrow books and lend from your own shelf.', tag: 'Join BookMate' },
   '/forgot-password': { title: 'Forgot your password?', description: 'Enter your account email to request a password reset code.', tag: 'Account recovery' },
   '/reset-password': { title: 'Choose a new password', description: 'Enter your six-digit recovery code and set a new password.', tag: 'Account recovery' },
   '/verify-email': { title: 'Verify your email', description: 'Enter the six-digit code to finish setting up your account.', tag: 'Account verification' },
@@ -31,13 +32,13 @@ function AuthFrame({ path, children }: { path: AuthPath; children: ReactNode }) 
   return <div className={`${pageWidth} py-7 sm:py-11`}>
     <div className="grid overflow-hidden rounded-xl border border-rule bg-white/70 lg:grid-cols-[1fr_.82fr]">
       <div className="w-full min-w-0 max-w-xl justify-self-center px-5 py-7 sm:px-9 sm:py-9 lg:py-12">
-        <ActionLink href={routeHref('/')} className="mb-3"><ArrowLeft size={17}/> Back to BookLoop</ActionLink>
+        <ActionLink href={routeHref('/')} className="mb-3"><ArrowLeft size={17}/> Back to BookMate</ActionLink>
         <SectionHeading as="h1" tag={content[path].tag} title={content[path].title} description={content[path].description}/>
         <div className="mt-6">{children}</div>
       </div>
       <aside className="relative isolate hidden min-h-96 overflow-hidden bg-forest text-paper lg:block">
         <EditorialPhoto src="/images/reading-room.webp" alt="Clothbound books stacked in afternoon light" className="absolute inset-x-0 top-0 -z-10 h-[68%]"/>
-        <div className="absolute inset-x-0 bottom-0 bg-forest p-8 xl:p-10"><BookOpen size={25} className="text-gold"/><p className="mt-3 font-editorial text-3xl font-semibold">Good stories go around.</p><p className="mt-2 text-sm leading-relaxed text-paper">Knowledge never stops circulating.</p></div>
+        <div className="absolute inset-x-0 bottom-0 bg-forest p-8 xl:p-10"><BrandLogo tone="dark" markOnly decorative className="h-[25px]"/><p className="mt-3 font-editorial text-3xl font-semibold">Good stories go around.</p><p className="mt-2 text-sm leading-relaxed text-paper">Knowledge never stops circulating.</p></div>
       </aside>
     </div>
   </div>
@@ -172,7 +173,7 @@ export default function AuthPages({ path, reader, next, resetComplete, emailVeri
       <Action type="submit" disabled={Boolean(busy) || photoBusy} className="w-full">{busy ? <><LoaderCircle size={18} className="motion-safe:animate-spin"/>{busy}</> : <>{submitLabel}<ArrowRight size={17}/></>}</Action>
       {verify && <Action variant="quiet" disabled={Boolean(busy)} onClick={() => void run('Resending…', async () => { await authService.resendVerification(); if (mounted.current) { setCode(''); setNotice('A new verification code was sent.') } })}>Resend verification code</Action>}
     </form>}
-    {signIn && <div className="mt-5 border-t border-rule pt-3"><p className="text-sm text-muted">New to BookLoop? <ActionLink href={withNext('/signup', next)}>Create an account</ActionLink></p></div>}
+    {signIn && <div className="mt-5 border-t border-rule pt-3"><p className="text-sm text-muted">New to BookMate? <ActionLink href={withNext('/signup', next)}>Create an account</ActionLink></p></div>}
     {(signUp || forgot || reset || verify) && <p className="mt-3 text-sm text-muted">{signUp ? 'Already have an account? ' : ''}<ActionLink href={withNext(reset ? '/forgot-password' : '/signin', next)}>{reset ? 'Request a different reset code' : 'Back to sign in'}</ActionLink></p>}
   </AuthFrame>
 }

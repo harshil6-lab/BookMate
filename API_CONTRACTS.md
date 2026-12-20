@@ -1,5 +1,7 @@
 # BookMate API contract
 
+The backend stack exposes `ApiBaseUrl` and `WebSocketUrl` in CloudFormation. Browser clients use the HTTP API for authoritative state and the WebSocket endpoint for live updates. The same exact `AllowedOrigins` list controls HTTP CORS, media upload CORS, and WebSocket-origin validation. All financial operations in this contract are sandbox simulations. [AWS resource map](README.md#aws-architecture) · [CORS deployment](DEPLOYMENT.md#phase-50-public-frontend-release)
+
 ## GET /health
 
 The public liveness route takes no parameters or request body. Call it at `{ApiBaseUrl}/health`, where the SAM output includes the configured stage. It responds with HTTP 200 and the following JSON.
@@ -86,3 +88,111 @@ The happy path is `REQUESTED → ACCEPTED → AWAITING_PAYMENT → PAID → READ
 - Finance accepts `{ kind: 'plan', plan, action }` where plan is `reader` or `lender` and action is `upgrade`, `renew`, `cancel`, or `resume`. Reader Plus charges 4,900 paise per month and lowers the borrower fee from 500 to 200 basis points. Lender Pro charges 9,900 paise per month and lowers the lender commission from 1,000 to 500 basis points. Plans coexist. Payout requests use `{ kind: 'payout' }`; Admin completion uses `{ kind: 'completePayout', owner, id }`. Promotions use `{ kind: 'promote', listingId }` and require active Lender Pro.
 
 The API rejects client-supplied prices, roles, arbitrary payment credentials and direct state assignments. Financial documents and responses are sandbox records.
+
+## Realtime messaging and notifications
+
+All HTTP routes in this section require a Cognito access token. The actor comes from its verified subject. Server timestamps and per-conversation sequence numbers govern ordering. A conversation ID is a 40-character opaque hexadecimal string.
+
+| Method and path | Contract |
+| --- | --- |
+| `POST /realtime/ticket` | Configured browser origin required. Returns `{ ticket, expiresIn, connectionExpiresAt }`. Open `WebSocketUrl?ticket=<ticket>` once. |
+| `GET /conversations` | Returns the caller’s conversations, invitations, unread counts, authorized online presence, preferences, and reports. |
+| `POST /conversations` | `{ kind: 'rental' or 'reader', target, bookId? }` or `{ kind: 'group', name, id }`. For rentals, the server derives both participants from the rental. A book-linked reader chat verifies the published copy owner. |
+| `GET /conversations/{id}/messages` | Returns `{ items, cursor?, head }`, newest first, up to 50 messages per page. Send `cursor` unchanged for older history. |
+| `POST /conversations/{id}/messages` | `{ id, text, image?: {src, name}, bookId? }`. Use a new opaque ID for each message. Reuse the ID and body for retries. Image `src` is the staging key. Returns `{ id, seq, at }`. |
+| `POST /conversations/{id}/read` | `{ through, deliveredOnly? }` advances the caller’s read or delivery watermark. |
+| `POST /conversations/{id}/members` | `{ action: 'invite' or 'accept' or 'leave', target? }`. Only the owner can invite. The invitee must accept. |
+| `POST /conversations/{id}/uploads` | `{ contentType, size }`. Issues a five-minute S3 POST policy bound to the conversation and sender. JPEG and non-interlaced PNG, at most 2 MiB. |
+| `POST /conversations/{id}/report` | `{ target, reason }`. Target must be another conversation member. |
+| `PATCH /realtime/preferences` | `{ kind, target?, enabled }` supports block, mute, notice category, watch, hidePresence and hideReadReceipts. |
+| `GET /notifications` | Returns `{ items, read }` for the caller, with mute, block and category preferences applied. |
+| `PATCH /notifications/{id}` | `{ read: boolean }` changes the caller’s read state. |
+| `POST /notifications/read-all` | Marks the caller’s notifications read. |
+| `GET /realtime-admin/reports`, `POST /realtime-admin/reports/{id}/review` | Cognito Admin report queue and review. The reporter and reported reader cannot review their own case. |
+
+Ticket lifetime is capped at 45 seconds and by access-token expiry. Only the short-lived ticket is in the socket URL. The gateway consumes it once. After connecting, requests have `action` of `send`, `typing`, `delivered` or `presence`. The server resolves identity from the connection ID. `send` takes `{ conversationId, message }` in the HTTP message shape. `typing` takes `{ conversationId, typing }`, and `delivered` takes `{ conversationId, through }`. The SPA sends durable message writes over HTTP to receive direct acknowledgments.
+
+| WebSocket event `type` | Additional fields and behavior |
+| --- | --- |
+| `message.created` | `conversationId`, `seq`. Fetch the newly saved message. |
+| `message.delivered`, `message.read` | `conversationId`, `user`, `seq`. Read events honor the reader’s privacy setting. |
+| `typing.started`, `typing.stopped` | `conversationId`, `user`. The client expires remote indicators after five seconds. |
+| `presence.changed` | `user`, `online`. Applies only to authorized unblocked peers. |
+| `rental.updated` | `rentalId`. Re-fetch authorized rental state. |
+| `notification.created` | `id`. Re-fetch the inbox. |
+| `conversation.updated` | `conversationId`. Re-fetch the conversation list and invitations. |
+
+Each event has an `id` for deduplication. Recipient authorization applies again on HTTP reads. Clients should refresh state on reconnect because WebSocket delivery is best-effort. Private attachments are returned using temporary read links.
+
+## Bedrock AI routes
+
+All routes require a verified Cognito access token. Ownership comes from its subject. Inputs and outputs have strict bounds. AI results are advisory.
+
+| Method and path | Request and response |
+| --- | --- |
+| `POST /ai/concierge` | `{ prompt, id?, filters? }`. Filters accept category, author, language, level, city, days, start and budgetPaise. Returns a saved turn and `{ summary, matches, compare, bounded }`. Existing turn IDs recheck saved results |
+| `GET /ai/concierge/history`, `DELETE /ai/concierge/history` | Read or delete the caller’s bounded history |
+| `GET /ai/preferences`, `PATCH /ai/preferences`, `DELETE /ai/preferences` | Read, replace, or delete personalization settings. Writes accept `{ enabled, interests?, authors?, categories?, city?, budgetPaise?, bookshelf? }` |
+| `POST /ai/recommendations` | `{ bookshelf? }`. Disabled by default. Uses verified published inventory with authorized profile, wishlist, rental history, and submitted shelf hints |
+| `POST /ai/listing-analysis` | At least one of `front`, `spine`, `back`, with owner-scoped staging keys from `POST /me/uploads`. Returns suggested fields and confidence, including `null` for unknowns |
+| `POST /ai/price-advice` | `{ title?, author?, isbn?, category, city, condition?, days, listingId? }`. Returns `insufficient` or a range in integer paise with observed count and advice |
+| `POST /ai/condition-analysis` | `{ rentalId }`. Either rental participant can analyze saved condition photos. Returns phase-tagged findings and a comparison indicator |
+| `POST /ai/moderation` | `{ surface, text }` for `listing`, `review`, or `community`. Returns a classification and reason codes for human review |
+
+Concierge results are limited to checked inventory. Book metadata and quotes come from DynamoDB and the verified server calculation. Budget covers rent and borrower fee unless the question explicitly specifies a daily rate. Refundable deposits are shown separately. AI never changes prices or booking availability.
+
+The API returns structured `AI_DAILY_QUOTA` (429), `AI_INVALID_OUTPUT` (502), `AI_THROTTLED` or `AI_UNAVAILABLE` (503), and `AI_TIMEOUT` (504). The browser can abort a pending request. An in-flight model invocation can still finish server-side.
+
+
+## Phase 3.9 community
+
+Every route requires an access token from the configured Cognito pool and client with the existing reader API scope. Identity and platform role are derived from the JWT. Missing or invalid access tokens return `401`, privileged actions can return `403`, unavailable or inaccessible post details return `404`, and conflicts such as full events or closed challenges return `409`.
+
+| Method and path | Contract |
+| --- | --- |
+| `GET /community` | Scoped overview including people, clubs, challenge progress, viewer preferences, viewer reports and optionally club events. Supports `section`, `club`, `challenge`, `author` and `post` |
+| `GET /community/feed` | Returns `{ posts, people, cursor? }`. Modes are `latest`, `personalized`, `following`, and `saved`. Optional scopes are `club`, `author`, `work`, or `post` |
+| `GET /community/posts/{id}/comments` | Returns `{ items, people, cursor? }`. Replies carry the parent ID |
+| `GET /community/moderation` | Returns `{ items, cursor? }`. Platform moderators can review the global queue. Club staff supply `club` for their queue |
+| `POST /community/uploads` | JSON body `{ contentType, size }` returns a short-lived signed S3 form and upload key. Use that key as `upload` in a post |
+| `POST /community/commands` | Strict JSON with a `kind` discriminator. Success returns the affected ID, resulting state or server-computed count |
+
+Cursors are opaque sort keys and must be reused with the same mode and scope. Feed pages contain at most 15 pointers, comment pages at most 20, and review pages at most 30. A page can contain fewer visible records when access changes. Continue while a cursor is present.
+
+| Command | Required or optional fields beyond `kind` |
+| --- | --- |
+| `post`, `edit` | `id`, `text`, optional `bookId`, `upload` and `request: { title, author? }`; `club` for creation; `upload: null` removes the image on edit |
+| `delete`, `resolve` | Post `id`; resolve toggles a book request |
+| `like`, `save`, `follow` | `id`, desired boolean `enabled` |
+| `comment`, `editComment`, `deleteComment` | Post `id`, `comment` ID, `text` for create/edit and optional `parent` for creation |
+| `club` | `id`, `name`, `text`, `private`, optional `campus` and `bookId` |
+| `membership` | Club `id`, `action` of join, leave, invite, accept, reject, approve, remove, role or transfer. Include `target` for another reader and `role` for role assignments |
+| `reading` | Club `id`, marketplace `listingId`, desired boolean `enabled` |
+| `challenge`, `enroll`, `complete` | Challenge `id`. Creation adds `title`, `text`, integer `goal`, `period` of month/year/custom, `end` for custom, `community`, `board`, optional `books`. Completion requires `listingId`; progress is server-computed |
+| `privacy` | Boolean `enabled` toggles publication of the viewer's totals |
+| `event`, `cancelEvent`, `rsvp` | Event `id`. Event creation or edit includes `club`, `title`, ISO UTC `startsAt`, `mode`, `category`, `place` and integer `capacity`. RSVP includes desired boolean `enabled` |
+| `report`, `moderate` | Report a post `id` with `reason` and optional `comment`. Review uses report `id`, `reason` and `decision` of analysis, Hidden, Dismissed, appeal, Upheld or Restored |
+
+Through the existing conversation API, `{ kind: "club", target: clubId }` opens a conversation for a current member. Existing notification REST and WebSocket contracts are reused. Each WebSocket notification signals the frontend to load its authorized records.
+
+## Phase 3.10 administration
+
+All requests use the existing Cognito access token and scope. Admin endpoints additionally require the exact verified `Admin` group. Reader request endpoints use the caller's subject and do not accept caller-selected ownership.
+
+| Method and path | Contract |
+| --- | --- |
+| `GET /admin/records` | `section` selects users, listings, rentals, payments, settlements, memberships, communities, reports, disputes, verification, configuration, audit or notifications. Optional `cursor`, and for date-driven views `from` and `to`. Returns `{ items, cursor? }` |
+| `GET /admin/analytics` | Optional ISO `from`, `to`, and `bucket` of day/week/month. Up to 366 days. Returns `series`, `total`, `complete`, freshness timestamps, and available inventory and retention |
+| `POST /admin/commands` | `{ confirmed: true, reason, operationId, command }`. Reason is 8–600 characters and operation ID is a stable UUID. Unknown action kinds and client-provided role fields fail validation |
+| `GET /admin/exports/{kind}` | `analytics`, `rentals`, `reconciliation`, or `moderation`. Supports date controls and returns CSV. Paged exports return `X-Next-Cursor` when more source records are available. Exports are audited |
+| `GET /me/verification`, `POST /me/verification` | Read or submit the caller's document-free request. POST uses `{}` |
+| `POST /listings/{id}/reports` | Body is `{ reason }`. The same reader/listing pair resolves to one report |
+
+Commands cover restricting a reader, removing a listing, closing a listing report, community moderation and appeals, chat-report review, dispute transitions, verification review, platform flags, sandbox payout completion and explicit subscription actions. Unsupported transitions and idempotency key reuse with different input return `409`. Account, case and financial actions have independent reviewer protections. CSV protects formula-leading text and excludes contact details, chat and private evidence.
+
+Metrics use India Standard Time for rental, membership and community activity. AI reservations use the quota's UTC date. Active readers are unique subjects with observed community, listing, rental, subscription or AI activity. Retention is the share of active readers in the immediately preceding equal-length period who also appear in the selected period. The API omits retention when the prior cohort is empty, outside coverage or either query reaches the read cap. Requests and their conversion/cancellation rates use the request cohort. Activity totals for completions use actual settlement dates. Genre and author demand uses the rental snapshot. Revenue is settled borrower fees plus lender commissions minus discounts plus recorded subscription charges. Money remains integer paise in analytics and reconciliation CSV. Deposits, transfers, and lender settlements are separate cash and balance measures.
+
+
+## Phase 4.0 protections
+
+JSON requests accept up to 24 KiB where the shared reader is used. Oversized bodies return HTTP 413 and an unsupported content format returns HTTP 415. Some endpoints enforce a lower limit. Cognito access tokens require a valid configured issuer/client and verified claims. Clients use each initiating reader's session and treat private data as uncached. `POST /realtime/ticket` can return HTTP 429 once 12 tickets are issued for that reader in the same minute. Private rental, chat and community attachment URLs expire after five minutes. Sandbox manual renewal advances each plan at most once per India business day.

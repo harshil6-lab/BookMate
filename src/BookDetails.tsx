@@ -1,4 +1,5 @@
 import { ArrowLeft, ArrowRight, BadgeCheck, Bell, BookOpen, CalendarDays, ChevronLeft, ChevronRight, Flag, Heart, Image as ImageIcon, MapPin, MessageCircle, Share2, ShieldCheck, Star } from 'lucide-react'
+import { ModerationAdvice } from './ai/Advice'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { inr, type Book } from './catalog'
 import InspectionViewer, { DetailPhoto } from './InspectionViewer'
@@ -70,8 +71,8 @@ function CopyShelf({ title, books, empty }: { title: string; books: Book[]; empt
   return <Section title={title}>{books.length ? <ul className="divide-y divide-rule">{books.map(book => <li key={book.id}><ActionLink href={routeHref(listingPath(book))} className="flex min-h-14 w-full justify-between gap-3 py-2"><span>{book.title}<span className="mt-0.5 block font-normal text-muted">{book.area}, {book.city} · {book.condition}</span></span><span className="flex shrink-0 items-center gap-2">{book.price ? `${inr.format(book.price)}/day` : 'Free'}<ArrowRight size={16}/></span></ActionLink></li>)}</ul> : <p className={body}>{empty}</p>}</Section>
 }
 
-type Props = { book: Book; books: Book[]; saved: boolean; toggleSaved: () => void; signInPath: string; signedIn: boolean; own: boolean; discussionCount: number; onQuote: (quote: RentalQuote) => Promise<RentalQuote>; onRequest: (quote: RentalQuote) => Promise<string | undefined>; reserved?: (start: string, end: string) => boolean; onMessage: () => string | undefined; watched: boolean; onWatch: () => void; onReport: (text: string) => void; rates: RentalRates }
-export default function BookDetails({ book, books, saved, toggleSaved, signInPath, signedIn, own, discussionCount, onQuote, onRequest, reserved, onMessage, watched, onWatch, onReport, rates }: Props) {
+type Props = { subject: string; book: Book; books: Book[]; saved: boolean; toggleSaved: () => void; signInPath: string; signedIn: boolean; own: boolean; discussionCount: number; onQuote: (quote: RentalQuote) => Promise<RentalQuote>; onRequest: (quote: RentalQuote) => Promise<string | undefined>; reserved?: (start: string, end: string) => boolean; onMessage: () => string | undefined; watched: boolean; onWatch: () => void; onReport: (text: string) => Promise<void>; rates: RentalRates }
+export default function BookDetails({ subject, book, books, saved, toggleSaved, signInPath, signedIn, own, discussionCount, onQuote, onRequest, reserved, onMessage, watched, onWatch, onReport, rates }: Props) {
   const [today] = useState(() => businessDay(new Date()))
   const sample = isSample(book)
   const subtitle = book.metadata?.subtitle || (!book.metadata && book.isbn === '9780857197689' ? sampleSubtitle : '')
@@ -125,7 +126,8 @@ export default function BookDetails({ book, books, saved, toggleSaved, signInPat
   const submitText = (event: FormEvent) => {
     event.preventDefault()
     if (text.trim().length < 8) { setNotice('Please enter a little more detail.'); return }
-    onReport(text.trim()); setText(''); setNotice('Report recorded for this session. No moderation service was notified.')
+    void onReport(text.trim()).then(() => { setText(''); setNotice('Report submitted for review.') })
+      .catch(error => setNotice(error instanceof Error ? error.message : 'The report could not be submitted.'))
   }
   const url = new URL(routeHref(listingPath(book)), window.location.href).href
   return <div className={`${pageWidth} pb-28 md:pb-12`}>
@@ -221,6 +223,7 @@ export default function BookDetails({ book, books, saved, toggleSaved, signInPat
       <form className="mt-3 space-y-3" onSubmit={submitText}>
         <label className="block text-sm font-semibold text-forest" htmlFor="listing-message">What is inaccurate?</label>
         <textarea id="listing-message" className={`${fieldClass} block py-2`} rows={3} maxLength={600} required value={text} onChange={event => setText(event.target.value)}/>
+        <ModerationAdvice subject={subject} surface="listing" text={text}/>
         <Action type="submit">Submit report</Action>
       </form>
       {notice && <p className={`mt-3 ${body}`} role="status">{notice}</p>}

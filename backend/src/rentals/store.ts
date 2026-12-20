@@ -3,7 +3,7 @@ import { DynamoDBDocumentClient, GetCommand, QueryCommand, TransactWriteCommand 
 import type { TransactWriteCommandInput, QueryCommandOutput } from '@aws-sdk/lib-dynamodb'
 import type { FinanceAccount } from '../domain/finance.ts'
 import type { ListingRecord, ProfileRecord } from '../marketplace/model.ts'
-import { accountKey, calendarKey, rentalKey, type AccountRow, type CalendarRow, type Commit, type Key, type Receipt, type RentalRow } from './records.ts'
+import { accountKey, calendarKey, rentalKey, type AccountRow, type CalendarRow, type Commit, type Key, type Receipt, type RentalRow, type Versioned } from './records.ts'
 
 export class ConcurrentWrite extends Error {}
 export type RentalStore = ReturnType<typeof createRentalStore>
@@ -39,13 +39,22 @@ export function createRentalStore(tables: { engine: string; listings: string; us
         const page = await client.send(new QueryCommand({
           TableName: tables.engine, KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)',
           ExpressionAttributeValues: { ':pk': partition, ':prefix': 'RENTAL#' },
-          ConsistentRead: true, ExclusiveStartKey: cursor,
+          ConsistentRead: true, ExclusiveStartKey: cursor, Limit: 40,
         }))
         const rows = await Promise.all((page.Items ?? []).map(row => get<RentalRow>(tables.engine, rentalKey((row.sk as string).slice(7)))))
         result.push(...rows.filter((row): row is RentalRow => Boolean(row)))
         cursor = page.LastEvaluatedKey
       } while (cursor)
       return result
+    },
+    async reminder(row: Versioned, item: Key & { notice: string }) {
+      try { await client.send(new TransactWriteCommand({ TransactItems: [
+        { ConditionCheck: { TableName: tables.engine, Key: { pk: row.pk, sk: row.sk }, ...condition(row.version) } }, unique(item),
+      ] })) } catch (error) {
+        if (await get(tables.engine, { pk: item.pk, sk: item.sk })) return
+        if (error instanceof Error && error.name === 'TransactionCanceledException') throw new ConcurrentWrite()
+        throw error
+      }
     },
     async commit(change: Commit) {
       const items: Transaction = [{ Put: { TableName: tables.engine, Item: change.state, ...condition(change.state.version - 1) } }]
@@ -68,6 +77,7 @@ export function createRentalStore(tables: { engine: string; listings: string; us
       for (const item of change.pointers ?? []) items.push(unique(item))
       if (change.receipt) items.push(unique(change.receipt))
       if (change.audit) items.push(unique(change.audit))
+      if (change.outbox) items.push(unique(change.outbox))
       try { await client.send(new TransactWriteCommand({ TransactItems: items })) }
       catch (error) {
         if (error instanceof Error && error.name === 'TransactionConflictException') throw new ConcurrentWrite()

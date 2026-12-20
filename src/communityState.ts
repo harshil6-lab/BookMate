@@ -1,20 +1,15 @@
 import type { Book } from './catalog'
 import { addDays, dateKey } from './listingDetails'
 
-export type Person = { id: string; name: string; campus: string; bio: string; interests: string[]; tint: string; photo?: string }
-export type Entry = { id: string; author: string; text: string; at: string; parent?: string }
-export type Post = { id: string; author: string; text: string; at: string; edited?: boolean; club?: string; bookId?: string; workId?: string; image?: string; request?: { title: string; author: string; resolved?: boolean }; likes: string[]; comments: Entry[]; hidden?: boolean }
-export type Club = { id: string; name: string; text: string; campus: string; cover: string; private: boolean; host: string; members: string[]; pending: string[]; bookId?: string; schedule: { day: string; title: string }[]; events: { day: string; title: string; place: string }[] }
-export type Challenge = { id: string; title: string; text: string; goal: number; end: string; board: boolean; participants: Record<string, string[]> }
-export type Report = { id: string; post: string; from: string; reason: string; state: 'Open' | 'Dismissed' | 'Hidden' | 'Restored' }
-export type Community = { people: Person[]; posts: Post[]; clubs: Club[]; challenges: Challenge[]; reports: Report[]; follows: Record<string, string[]>; saves: Record<string, string[]> }
+import { titleKey, type Person, type Entry, type Post, type Club, type Challenge, type Report, type Community } from '../backend/src/domain/community.ts'
+export type { Person, Entry, Post, Club, Challenge, Report, Community, CommunityEvent } from '../backend/src/domain/community.ts'
+export { titleKey }
 export const demoPerson = 'aanya'
 export const communityPath = (section = '', id?: string) => `/community${section ? `/${section}` : ''}${id ? `/${encodeURIComponent(id)}` : ''}`
 export const clubAccess = (club: Club, viewer?: string) => !club.private || Boolean(viewer && club.members.includes(viewer))
 export function postVisible(s: Community, p: Post, viewer?: string) {
   return !p.hidden && (!p.club || s.clubs.some(club => club.id === p.club && clubAccess(club, viewer)))
 }
-export const titleKey = (s: string) => s.trim().toLocaleLowerCase().normalize('NFKC').replace(/[\p{P}\p{S}\s]+/gu, ' ').trim()
 export const matchingCopies = (books: Book[], title: string, author = '') => books.filter(b => titleKey(b.title) === titleKey(title) && (!author.trim() || titleKey(b.author) === titleKey(author)))
 const toggle = (ids: string[], id: string) => ids.includes(id) ? ids.filter(item => item !== id) : [...ids, id]
 const update = <T extends { id: string }>(items: T[], id: string, edit: (item: T) => T) => items.map(item => item.id === id ? edit(item) : item)

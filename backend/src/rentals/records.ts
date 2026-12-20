@@ -27,4 +27,5 @@ export type Commit = {
   pointers?: Key[]
   receipt?: Receipt
   audit?: Audit
+  outbox?: Key & { notice: string }
 }

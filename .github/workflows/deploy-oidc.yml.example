@@ -1,0 +1,57 @@
+name: BookMate AWS change set
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  propose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: bookmate-production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_DEFAULT_REGION: ap-south-1
+      SAM_CLI_TELEMETRY: '0'
+      STACK_NAME: ${{ vars.BOOKMATE_STACK_NAME }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+      - name: Verify and build deployment artifact
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+          npm --prefix backend ci
+          pnpm typecheck
+          pnpm test
+          pnpm test:auth
+          pnpm test:realtime
+          npm --prefix backend run typecheck
+          npm --prefix backend test
+          pipx install aws-sam-cli==1.175.0
+          export PATH="$PWD/backend/node_modules/.bin:$PATH"
+          sam validate --lint --template-file infrastructure/template.yaml --region "$AWS_DEFAULT_REGION"
+          sam build --template-file infrastructure/template.yaml --parallel
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.BOOKMATE_CHANGE_SET_ROLE }}
+          aws-region: ap-south-1
+          role-session-name: bookmate-change-set-${{ github.run_id }}
+      - name: Prepare change set without executing it
+        env:
+          ARTIFACT_BUCKET: ${{ vars.BOOKMATE_ARTIFACT_BUCKET }}
+        run: |
+          test -n "$STACK_NAME"
+          test -n "$ARTIFACT_BUCKET"
+          parameters=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query 'Stacks[0].Parameters' --output json)
+          mapfile -t overrides < <(jq -r '.[] | "\(.ParameterKey)=\(.ParameterValue)"' <<< "$parameters")
+          sam deploy --template-file .aws-sam/build/template.yaml --stack-name "$STACK_NAME" --region "$AWS_DEFAULT_REGION" \
+            --s3-bucket "$ARTIFACT_BUCKET" --capabilities CAPABILITY_IAM --no-execute-changeset --parameter-overrides "${overrides[@]}"

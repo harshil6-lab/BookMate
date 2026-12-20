@@ -24,11 +24,13 @@ function configure() {
   initialized = true
 }
 
-export const authenticatedRequest = createAuthenticatedClient(baseUrl, async refresh => {
+export const requestForSubject = (subject?: string) => createAuthenticatedClient(baseUrl, async refresh => {
   configure()
   const token = (await fetchAuthSession({ forceRefresh: refresh })).tokens?.accessToken
-  return token?.payload.token_use === 'access' ? token.toString() : undefined
+  return token?.payload.token_use === 'access' && (subject === undefined || token.payload.sub === subject) ? token.toString() : undefined
 })
+
+export const authenticatedRequest = requestForSubject()
 
 const challengeKey = (kind: ChallengeKind) => `bookmate:cognito:${clientId}:${kind}`
 const challengeEmail = (kind: ChallengeKind) => sessionStorage.getItem(challengeKey(kind))

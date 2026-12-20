@@ -1,21 +1,16 @@
 import { ArrowDown, ArrowRight, ArrowUpRight, BookOpen, Boxes, Clock3, Code2, GraduationCap, Highlighter, MapPin, Plus, RotateCcw, Scale, Send, SlidersHorizontal, Sparkles } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { Book } from './catalog'
-import { createMockConciergeService, discoverBooks, highlightingEvidence, interpretPrompt, type ConciergeContext, type ConciergeRequest, type Match } from './conciergeService'
+import { highlightingEvidence, type Match } from './conciergeService'
+import { aiApi, type Filters, type Result, type Turn } from './ai/api'
 import { dateText, listingPath } from './listingDetails'
 import { CssBook } from './MarketBookCard'
 import { money, percent, toPaise } from './money'
 import { Action, ActionLink, pageWidth, routeHref } from './publicUi'
 import { Badge, fieldClass } from './ui'
 
-export type ConciergeTurn = { id: string; request: ConciergeRequest; failed?: boolean }
-type Props = {
-  context: ConciergeContext
-  history: ConciergeTurn[]
-  onTurn: (turn: ConciergeTurn) => void
-  onClear: () => void
-  onPreview: (book: Book) => void
-}
+type Item = Pick<Turn, 'id' | 'prompt' | 'filters'> & { error?: string; result?: Result }
+type Props = { subject: string; inventory: Book[]; homeCity?: string; onPreview: (book: Book) => void }
 const starters = [
   { title: 'Operating systems', detail: 'Under ₹200 for 2 weeks', prompt: 'Find operating systems books under ₹200 for 2 weeks', Icon: Boxes },
   { title: 'Java backend', detail: 'Books for backend development', prompt: 'Recommend Java backend development books', Icon: Code2 },
@@ -86,6 +81,7 @@ function Results({ matches, compare, preview }: { matches: Match[]; compare?: bo
             <h4 className="font-editorial text-xl leading-snug font-semibold text-forest [overflow-wrap:anywhere]"><a className="inline-flex min-h-11 items-center hover:underline" href={routeHref(listingPath(book))}>{book.title}</a></h4>
             <p className="text-sm text-muted">{book.author} · {book.condition}</p>
             <p className="mt-2 flex flex-wrap items-center gap-x-1.5 text-sm text-muted"><MapPin size={14}/>{book.city}<span aria-hidden="true">·</span><strong className="text-forest">{money(quote.daily)} / day</strong></p>
+            {'reason' in match && typeof match.reason === 'string' && <p className="mt-2 text-sm text-muted">{match.reason}</p>}
             <Breakdown match={match}/>
             <p className="mt-2 text-sm text-muted">{highlightingEvidence(book)}</p>
             <div className="mt-auto flex flex-wrap gap-1 pt-2">
@@ -101,84 +97,101 @@ function Results({ matches, compare, preview }: { matches: Match[]; compare?: bo
   </>
 }
 
-export default function Concierge({ context, history, onTurn, onClear, onPreview }: Props) {
+export default function Concierge({ subject, inventory, homeCity, onPreview }: Props) {
   const [draft, setDraft] = useState('')
   const [activeId, setActiveId] = useState<string>()
   const [budget, setBudget] = useState('')
   const [days, setDays] = useState('')
   const [city, setCity] = useState('')
-  const [active, setActive] = useState<ConciergeTurn | null>(null)
-  const [stream, setStream] = useState('')
+  const [active, setActive] = useState<Item | null>(null)
+  const [history, setHistory] = useState<Item[]>([])
   const [notice, setNotice] = useState('')
   const [validation, setValidation] = useState('')
+  const [loading, setLoading] = useState(Boolean(subject))
+  const [attempt, setAttempt] = useState(0)
   const controller = useRef<AbortController | null>(null)
-  const failNext = useRef(false)
-  const [service] = useState(() => createMockConciergeService(() => { const fail = failNext.current; failNext.current = false; return fail }))
   const answer = useRef<HTMLElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
-  const latest = history.at(-1)
-  const selected = history.find(turn => turn.id === activeId) ?? latest
-  const result = selected && !selected.failed && !active ? discoverBooks(selected.request, context) : null
+  const selected = history.find(turn => turn.id === activeId) ?? history.at(-1)
+  const result = selected?.result
   useEffect(() => () => controller.current?.abort(), [])
+  useEffect(() => {
+    if (!subject) return
+    const abort = new AbortController()
+    setLoading(true)
+    void aiApi(subject).history(abort.signal).then(value => {
+      if (!abort.signal.aborted) setHistory(value.turns)
+    }).catch(error => {
+      if (!abort.signal.aborted) setValidation(error instanceof Error ? error.message : 'Conversation history is unavailable.')
+    }).finally(() => { if (!abort.signal.aborted) setLoading(false) })
+    return () => abort.abort()
+  }, [subject, attempt])
 
-  async function run(request: ConciergeRequest, id: string = crypto.randomUUID(), demoError = false) {
-    if (controller.current) return
-    failNext.current = demoError
+  async function run(prompt: string, filters: Filters, id: string = crypto.randomUUID()) {
+    if (!subject || controller.current || loading) return
     const ctrl = new AbortController()
-    const turn = { id, request }
+    const item = { id, prompt, filters }
     controller.current = ctrl
-    setActive(turn); setStream(''); setNotice('Checking marketplace inventory…')
-    requestAnimationFrame(() => { if (!ctrl.signal.aborted) { answer.current?.scrollIntoView({ block: 'nearest' }); answer.current?.focus({ preventScroll: true }) } })
+    setActive(item); setNotice('Checking marketplace inventory…')
     try {
-      const reply = await service.respond(request, context, ctrl.signal, setStream)
+      const response = await aiApi(subject).ask(prompt, filters, id, ctrl.signal)
       if (ctrl.signal.aborted) return
-      onTurn(turn); setActiveId(id); setNotice(reply.status === 'matches' ? `${reply.count} available ${reply.count === 1 ? 'copy' : 'copies'}.` : reply.message)
-    } catch {
+      const result = { ...response.result, matches: response.result.matches.map(match => {
+        const book = inventory.find(book => book.id === match.book.id)
+        return book ? { ...match, book: { ...match.book, inspection: book.inspection, image: book.image } } : match
+      }) }
+      setHistory(previous => [...previous.filter(item => item.id !== id), { ...response.turn, result }].slice(-16))
+      setActiveId(id); setNotice(result.summary)
+    } catch (error) {
       if (ctrl.signal.aborted) return
-      onTurn({ ...turn, failed: true }); setActiveId(id); setNotice('The simulated assistant could not finish. Retry is available.')
+      setHistory(previous => [...previous.filter(value => value.id !== id), { ...item, error: error instanceof Error ? error.message : 'AI is unavailable.' }].slice(-16))
+      setActiveId(id)
     } finally {
       if (controller.current === ctrl) { controller.current = null; setActive(null) }
     }
   }
-  function send(prompt: string, demoError = false, applyPreferences = false) {
-    if (controller.current) return
-    const text = prompt.trim()
-    if (!text) { setValidation('Enter a question or choose a suggested prompt.'); input.current?.focus(); return }
-    if ((budget && (!Number.isFinite(Number(budget)) || Number(budget) < 0 || Number(budget) > 1_000_000))
-      || (days && (!Number.isInteger(Number(days)) || Number(days) < 1 || Number(days) > 60))) {
-      setValidation('Enter a budget from ₹0 to ₹10,00,000 and a duration from 1 to 60 days, or leave those fields blank.'); return
+  function send(prompt: string) {
+    if (!subject) { setValidation('Sign in to ask the concierge.'); return }
+    if (controller.current || loading) return
+    const value = prompt.trim()
+    if (!value) { setValidation('Enter a question or choose a suggested prompt.'); input.current?.focus(); return }
+    if ((budget && (!Number.isFinite(Number(budget)) || Number(budget) < 0 || Number(budget) > 100_000)) ||
+      (days && (!Number.isInteger(Number(days)) || Number(days) < 1 || Number(days) > 60))) {
+      setValidation('Enter a budget from ₹0 to ₹1,00,000 and a duration from 1 to 60 days.'); return
     }
     setDraft(''); setValidation('')
-    const controls = { budget: budget === '' ? undefined : Number(budget), days: days === '' ? undefined : Number(days), city }
-    const request = applyPreferences && selected ? { ...selected.request, criteria: { ...selected.request.criteria,
-      ...controls, city: city || undefined, perDay: false,
-    } } : interpretPrompt(text, context.inventory, selected?.request.criteria, controls)
-    void run(request, undefined, demoError)
+    void run(value, { budgetPaise: budget === '' ? undefined : toPaise(Number(budget)), days: days === '' ? undefined : Number(days), city: city || undefined })
+  }
+  async function clear() {
+    try { await aiApi(subject).clear(); setHistory([]); setActiveId(undefined); setNotice('Conversation deleted.') }
+    catch (error) { setValidation(error instanceof Error ? error.message : 'Could not delete this conversation.') }
   }
   function stop() {
-    controller.current?.abort(); controller.current = null; setActive(null); setStream(''); setNotice('Response stopped.'); input.current?.focus()
+    controller.current?.abort(); controller.current = null; setActive(null); setNotice('Response stopped.'); input.current?.focus()
   }
   const submit = (event: FormEvent) => { event.preventDefault(); send(draft) }
   const current = active ?? selected
-  const cities = [...new Set(context.inventory.map(book => book.city).filter(Boolean))].sort()
-  const criteria = current?.request.criteria
+  const cities = [...new Set(inventory.map(book => book.city).filter(Boolean))].sort()
+  const criteria = current?.filters
   return <div className={`${pageWidth} py-5 sm:py-8`}>
     <header className="relative isolate overflow-hidden rounded-2xl bg-forest px-5 py-7 text-paper sm:px-8 sm:py-9 lg:px-10">
       <LibraryOrbits/>
       <div className="relative max-w-xl sm:max-w-[58%]">
-        <p className="flex flex-wrap items-center gap-2 text-sm font-semibold tracking-[.16em] text-[#f1d6a3] uppercase"><Sparkles size={17}/> The BookLoop reading room</p>
+        <p className="flex flex-wrap items-center gap-2 text-sm font-semibold tracking-[.16em] text-[#f1d6a3] uppercase"><Sparkles size={17}/> The BookMate reading room</p>
         <h1 className="mt-2 font-editorial text-4xl leading-tight font-semibold tracking-tight sm:text-5xl lg:text-6xl">AI Concierge</h1>
         <p className="mt-3 max-w-md text-sm leading-relaxed sm:text-base">Tell me what you’d like to read, what you can spend, and how long you need it. I’ll look for a copy you can actually borrow.</p>
-        <div className="mt-4 flex flex-wrap gap-2 text-sm"><span className="rounded-full bg-[#f3dfb7] px-3 py-1 font-semibold text-ink">Simulated AI</span><span className="rounded-full border border-paper/50 px-3 py-1">BookLoop inventory only</span></div>
+        <div className="mt-4 flex flex-wrap gap-2 text-sm"><span className="rounded-full bg-[#f3dfb7] px-3 py-1 font-semibold text-ink">Amazon Bedrock</span><span className="rounded-full border border-paper/50 px-3 py-1">BookMate inventory only</span></div>
       </div>
     </header>
     <div className="mt-5 grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_17rem] xl:grid-cols-[minmax(0,1fr)_19rem]">
       <section className={`${surface} min-w-0`} aria-labelledby="concierge-chat">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rule px-4 py-2 sm:px-6">
           <div className="flex items-center gap-3"><span className="grid size-10 place-items-center rounded-full bg-mosswash text-forest"><Sparkles size={19}/></span><div><h2 id="concierge-chat" className="font-editorial text-xl font-semibold text-forest">Discovery desk</h2><p className="text-sm text-muted">Answers grounded in marketplace listings</p></div></div>
-          <Action variant="quiet" disabled={!history.length || Boolean(active)} onClick={() => { onClear(); setActiveId(undefined); setNotice('Conversation cleared.'); input.current?.focus() }}><Plus size={17}/> New chat</Action>
+          <Action variant="quiet" disabled={!history.length || Boolean(active)} onClick={() => void clear()}><Plus size={17}/> New chat</Action>
         </div>
         <section ref={answer} tabIndex={-1} aria-label="Current conversation" className="p-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-forest sm:p-6">
+          {loading && <p role="status" className="text-sm text-muted">Loading conversation history…</p>}
+          {!subject && <ActionLink href="#/signin?next=%2Fconcierge" className="mb-3">Sign in to use AI Concierge</ActionLink>}
           {!current ? <>
             <div className="rounded-xl border border-rule bg-paper p-4 sm:p-6"><p className="text-sm font-semibold text-forest">Your next read starts here</p><h3 className="mt-2 font-editorial text-2xl font-semibold text-forest sm:text-3xl">What are you looking for?</h3><p className="mt-2 max-w-xl text-sm leading-relaxed text-muted">Ask in your own words, or try a prompt below. I can find available copies, check costs, and compare listings side by side.</p></div>
             <h3 className="mt-5 mb-2 text-sm font-bold text-forest">Suggested prompts</h3>
@@ -186,20 +199,20 @@ export default function Concierge({ context, history, onTurn, onClear, onPreview
               <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-mosswash text-forest"><Icon size={18}/></span><span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-forest">{title}</span><span className="block text-sm text-muted">{detail}</span></span><ArrowUpRight size={15} className="shrink-0 text-forest"/>
             </button>)}</div>
           </> : <>
-            <p className="ml-auto w-fit max-w-full rounded-xl rounded-tr-sm bg-forest px-4 py-3 text-sm text-white [overflow-wrap:anywhere]">{current.request.prompt}</p>
-            {criteria && (criteria.days !== undefined || criteria.budget !== undefined || criteria.city) && <p className="mt-2 text-right text-sm text-muted">{[criteria.days !== undefined && `${criteria.days} days`, criteria.budget !== undefined && `${money(toPaise(criteria.budget))} ${criteria.perDay ? '/ day' : 'max rental charges'}`, criteria.city].filter(Boolean).join(' · ')}</p>}
-            <div className="mt-5 flex items-center gap-2 text-sm font-semibold text-forest"><Sparkles size={17}/> BookLoop Concierge <Badge>Simulated</Badge></div>
-            {active ? <p aria-hidden="true" className="mt-2 min-h-12 text-sm leading-relaxed text-muted">{stream || 'Checking marketplace inventory…'}<span className="ml-1 inline-block size-1.5 rounded-full bg-forest motion-safe:animate-pulse"/></p> :
-              current.failed ? <div className="mt-2 rounded-lg border border-rule bg-paper p-4"><p className={label}>The simulated service was interrupted.</p><p className="mt-1 text-sm text-muted">Your question is still here. Try the same request again.</p><Action className="mt-3" variant="secondary" onClick={() => void run(current.request, current.id)}><RotateCcw size={16}/> Retry response</Action></div> :
-              result && <><p className="mt-2 text-sm leading-relaxed text-muted">{result.message}</p>
+            <p className="ml-auto w-fit max-w-full rounded-xl rounded-tr-sm bg-forest px-4 py-3 text-sm text-white [overflow-wrap:anywhere]">{current.prompt}</p>
+            {criteria && (criteria.days !== undefined || criteria.budgetPaise !== undefined || criteria.city) && <p className="mt-2 text-right text-sm text-muted">{[criteria.days !== undefined && `${criteria.days} days`, criteria.budgetPaise !== undefined && `${money(criteria.budgetPaise)} ${criteria.perDay ? 'per day' : 'max rental charges'}`, criteria.city].filter(Boolean).join(' · ')}</p>}
+            <div className="mt-5 flex items-center gap-2 text-sm font-semibold text-forest"><Sparkles size={17}/> BookMate Concierge <Badge>AI-assisted</Badge></div>
+            {active ? <p aria-hidden="true" className="mt-2 min-h-12 text-sm leading-relaxed text-muted">Checking marketplace inventory…<span className="ml-1 inline-block size-1.5 rounded-full bg-forest motion-safe:animate-pulse"/></p> :
+              current.error ? <div className="mt-2 rounded-lg border border-rule bg-paper p-4"><p className={label}>{current.error}</p><p className="mt-1 text-sm text-muted">Your question is still here. Try the same request again.</p><Action className="mt-3" variant="secondary" onClick={() => void run(current.prompt, current.filters, current.id)}><RotateCcw size={16}/> Retry response</Action></div> :
+              result ? <><p className="mt-2 text-sm leading-relaxed text-muted">{result.summary}</p>
                 {result.matches.length > 0 ? <Results key={current.id} matches={result.matches} compare={criteria?.compare} preview={onPreview}/> : <ActionLink className="mt-2" href={routeHref('/marketplace')}>Browse marketplace <ArrowUpRight size={16}/></ActionLink>}
-                <div className="mt-3 flex flex-wrap gap-2" aria-label="Follow-up prompts">{(result.matches.length ? followups : ['Show all available books', 'What about for 7 days?']).map(prompt => <Action key={prompt} variant="secondary" onClick={() => send(prompt)}>{prompt} <ArrowRight size={14}/></Action>)}</div></>}
+                <div className="mt-3 flex flex-wrap gap-2" aria-label="Follow-up prompts">{(result.matches.length ? followups : ['Show all available books', 'What about for 7 days?']).map(prompt => <Action key={prompt} variant="secondary" onClick={() => send(prompt)}>{prompt} <ArrowRight size={14}/></Action>)}</div></> : <Action className="mt-2" variant="secondary" onClick={() => void run(current.prompt, current.filters, current.id)}>Check saved results</Action>}
           </>}
         </section>
         <form id="concierge-compose" noValidate onSubmit={submit} className="border-t border-rule bg-paper/60 p-4 sm:p-6">
           <label className={label} htmlFor="concierge-question">Ask the concierge</label>
           <div className="mt-2 flex flex-wrap items-end gap-2 sm:flex-nowrap"><textarea ref={input} id="concierge-question" value={draft} onChange={event => { setDraft(event.target.value); setValidation('') }} rows={2} maxLength={600} placeholder="e.g. Compare two fiction books for a week" className={`${fieldClass} min-w-0 flex-1 py-2.5`} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(draft) } }}/>
-          {active ? <Action variant="secondary" onClick={stop}>Stop response</Action> : <Action type="submit"><Send size={17}/> Send</Action>}</div>
+          {active ? <Action variant="secondary" onClick={stop}>Stop response</Action> : <Action type="submit" disabled={!subject || loading}><Send size={17}/> Send</Action>}</div>
           {validation && <p role="alert" className="mt-2 text-sm font-semibold text-[#813d30]">{validation}</p>}
           <p className="mt-2 text-sm text-muted">Enter to send · Shift + Enter for a new line. Quotes are estimates; confirm dates on the listing.</p>
         </form>
@@ -212,22 +225,22 @@ export default function Concierge({ context, history, onTurn, onClear, onPreview
           <div className="mt-3 grid gap-3 sm:grid-cols-3 lg:grid-cols-1">
             <label className={label}>Rental budget (₹)<input className={`${fieldClass} mt-1`} type="number" min="0" max="1000000" step=".01" placeholder="No limit" value={budget} onChange={event => setBudget(event.target.value)}/></label>
             <label className={label}>Rental duration (days)<input className={`${fieldClass} mt-1`} type="number" min="1" max="60" placeholder="Copy minimum" value={days} onChange={event => setDays(event.target.value)}/></label>
-            <label className={label}>Pickup city<select className={`${fieldClass} mt-1`} value={city} onChange={event => setCity(event.target.value)}><option value="">{context.city ? `Any city · nearby: ${context.city}` : 'Any city'}</option>{cities.map(location => <option key={location}>{location}</option>)}</select></label>
+            <label className={label}>Pickup city<select className={`${fieldClass} mt-1`} value={city} onChange={event => setCity(event.target.value)}><option value="">{homeCity ? `Any city · nearby: ${homeCity}` : 'Any city'}</option>{cities.map(location => <option key={location}>{location}</option>)}</select></label>
           </div>
           <p className="mt-2 text-sm text-muted">Budget includes rent and the borrower platform fee. Refundable deposit is separate.</p>
-          {selected && <Action className="mt-2" variant="secondary" disabled={Boolean(active)} onClick={() => send(selected.request.prompt, false, true)}>Apply to last question <ArrowDown size={15}/></Action>}
+          {selected && <Action className="mt-2" variant="secondary" disabled={Boolean(active)} onClick={() => send(selected.prompt)}>Apply to last question <ArrowDown size={15}/></Action>}
         </section>
         <section className={`${surface} p-4`} aria-labelledby="concierge-history">
           <h2 id="concierge-history" className="flex items-center gap-2 font-editorial text-xl font-semibold text-forest"><Clock3 size={18}/> Conversation history</h2>
-          {history.length ? <ol className="mt-2 max-h-64 overflow-y-auto">{[...history].reverse().map(turn => <li key={turn.id}><Action variant="quiet" disabled={Boolean(active)} aria-current={turn.id === selected?.id ? 'true' : undefined} className={`w-full justify-start text-left [overflow-wrap:anywhere] ${turn.id === selected?.id ? 'bg-mosswash' : ''}`} onClick={() => { setActiveId(turn.id); answer.current?.scrollIntoView({ block: 'nearest' }); answer.current?.focus({ preventScroll: true }) }}>{turn.request.prompt}</Action></li>)}</ol> : <p className="mt-2 text-sm text-muted">Your questions will appear here.</p>}
-          <p className="mt-2 text-sm text-muted">History stays in this session and resets on reload.</p>
+          {history.length ? <ol className="mt-2 max-h-64 overflow-y-auto">{[...history].reverse().map(turn => <li key={turn.id}><Action variant="quiet" disabled={Boolean(active)} aria-current={turn.id === selected?.id ? 'true' : undefined} className={`w-full justify-start text-left [overflow-wrap:anywhere] ${turn.id === selected?.id ? 'bg-mosswash' : ''}`} onClick={() => { setActiveId(turn.id); answer.current?.scrollIntoView({ block: 'nearest' }); answer.current?.focus({ preventScroll: true }) }}>{turn.prompt}</Action></li>)}</ol> : <p className="mt-2 text-sm text-muted">Your questions will appear here.</p>}
+          <p className="mt-2 text-sm text-muted">Your account keeps up to 16 recent questions for 30 days. New chat deletes saved history.</p>
         </section>
         <section className="rounded-2xl border border-rule bg-mosswash p-4">
           <h2 className="flex items-center gap-2 font-editorial text-xl font-semibold text-forest"><BookOpen size={18}/> Lending a book?</h2>
           <p className="mt-1 text-sm text-muted">Get help drafting your listing and find a suggested daily rate based on comparable copies.</p>
           <ActionLink className="mt-2" href={routeHref('/account/list-a-book')}>Open listing assistant <ArrowUpRight size={16}/></ActionLink>
         </section>
-        <details className="px-2 text-sm text-muted"><summary className="flex min-h-11 cursor-pointer items-center font-semibold text-forest">About this demo</summary><p>No external AI or location service is connected. Try a simulated interruption to see how retry works.</p><Action variant="quiet" disabled={Boolean(active)} onClick={() => send('Show all available books', true)}>Simulate interruption</Action></details>
+        {validation && subject && <Action variant="quiet" onClick={() => { setValidation(''); setAttempt(value => value + 1) }}>Reload history</Action>}
       </aside>
     </div>
   </div>

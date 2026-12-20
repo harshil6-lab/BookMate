@@ -1,10 +1,11 @@
 import { ArrowRight, ArrowUpRight, Bell, BookOpen, CalendarDays, ChevronRight, Clock3, Handshake, IndianRupee, LibraryBig, Plus, Repeat2, Users } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import type { ReaderProfile } from './authService'
+import Recommendations from './ai/Recommendations'
 import type { Book } from './catalog'
 import { money } from './money'
 import { dateText, dateKey } from './listingDetails'
-import MarketBookCard, { type MarketActions } from './MarketBookCard'
+import type { MarketActions } from './MarketBookCard'
 import { labels, type Rental } from './rentalLifecycle'
 import { completionDate, daysBetween, monthBins, rentalUrl, type ReaderEvent, type ReaderSummary } from './readerData'
 import { Action, ActionLink, routeHref } from './publicUi'
@@ -55,7 +56,7 @@ function Feed({ events, read, onRead, empty, compact }: { events: ReaderEvent[];
   </li>)}</ul> : <p className={description}>{empty}</p>
 }
 
-export default function ReaderDashboard({ profile, email, summary: s, read, books, actions, notices, timeline, onRead, plus }: { profile: ReaderProfile; email: string; summary: ReaderSummary; read: string[]; books: Book[]; actions: MarketActions; notices: ReaderEvent[]; timeline: ReaderEvent[]; onRead: (ids: string[]) => void; plus: boolean }) {
+export default function ReaderDashboard({ profile, email, subject, bookshelf, summary: s, read, books, actions, notices, timeline, onRead }: { profile: ReaderProfile; email: string; subject: string; bookshelf: string[]; summary: ReaderSummary; read: string[]; books: Book[]; actions: MarketActions; notices: ReaderEvent[]; timeline: ReaderEvent[]; onRead: (ids: string[]) => void }) {
   const today = dateKey(new Date())
   const overdue = s.borrowing.filter(r => r.status === 'OVERDUE').length
   const unread = notices.filter(n => !read.includes(n.id))
@@ -96,9 +97,7 @@ export default function ReaderDashboard({ profile, email, summary: s, read, book
         ].map(({ icon: Icon, label, href }) => <ActionLink key={href} href={routeHref(href)} className="justify-start rounded-lg bg-paper px-3 hover:bg-mosswash hover:no-underline"><Icon size={17}/><span className="flex-1">{label}</span><ArrowRight size={15}/></ActionLink>)}</div></Panel>
       </div>
     </div>
-    <section><div className="mb-3 flex flex-wrap items-end justify-between gap-x-3"><div><h2 className={sectionHeading}>Recommended for you</h2><p className={description}>{plus ? 'Reader Plus picks based on your shelf, interests, and local availability.' : 'Available copies, with your reading interests first.'}</p></div><ActionLink href="#/marketplace">Explore marketplace <ArrowRight size={15}/></ActionLink></div>
-      {books.length ? <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{books.map(book => <MarketBookCard key={book.id} book={book} actions={actions}/>)}</div> : <Empty title="No available recommendations"><ActionLink href="#/marketplace">Browse the catalog</ActionLink></Empty>}
-    </section>
+    <Recommendations key={subject} subject={subject} books={books} bookshelf={bookshelf} actions={actions}/>
     <p className={description}>Demo workspace. Changes stay in this tab and reset on reload, except unpublished listing drafts saved on this device.</p>
   </div>
 }
